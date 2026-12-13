@@ -34,10 +34,27 @@ export function createCloudStore({ backend, local, groupId, onChange = () => {},
       const i = cache.findIndex(p => p.id === place.id);
       cache = i >= 0 ? cache.map((p, j) => (j === i ? place : p)) : [...cache, place];
       Promise.resolve(backend.savePlace(groupId, place)).catch(onError);
+      if (group?.viewToken) Promise.resolve(backend.syncViewPlace(group.viewToken, viewCopy(place))).catch(onError);
     },
     remove(id) {
       cache = cache.filter(p => p.id !== id);
       Promise.resolve(backend.removePlace(groupId, id)).catch(onError);
+      if (group?.viewToken) Promise.resolve(backend.removeViewPlace(group.viewToken, id)).catch(onError);
+    },
+    // 閲覧専用リンクを作る：いまの内容の写しを置き、以後の変更も写しに反映する。
+    async enableView() {
+      const token = await backend.enableView(groupId, group?.name || '行きたい場所');
+      group = { ...(group || {}), viewToken: token };
+      await Promise.all(cache.map(p => backend.syncViewPlace(token, viewCopy(p))));
+      onChange();
+      return token;
+    },
+    async disableView() {
+      const token = group?.viewToken;
+      if (!token) return;
+      await backend.disableView(groupId, token);
+      group = { ...group, viewToken: '' };
+      onChange();
     },
     // 端末ごとの設定（最後に使った種類など）は、共有せず、この端末に置く。
     getSetting: (...a) => local.getSetting(...a),
@@ -60,6 +77,12 @@ export function createCloudStore({ backend, local, groupId, onChange = () => {},
     },
   };
   return store;
+}
+
+// 閲覧専用の写しに置く形。ピン留めは人ごとの好みなので入れない。
+export function viewCopy(place) {
+  const { pinnedBy, ...rest } = place;
+  return { ...rest, pinned: false };
 }
 
 // この端末の保存済みの場所を、共有リストに移す。同じ投稿（URL）がすでにあれば入れない。

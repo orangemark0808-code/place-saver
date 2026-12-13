@@ -4,11 +4,13 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore,
-  collection, doc, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, arrayUnion, arrayRemove, deleteField, serverTimestamp,
+  collection, doc, addDoc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, arrayUnion, arrayRemove, deleteField, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { firebaseConfig } from './config.mjs';
 
 const GROUPS = 'ps_groups';
+const VIEWS = 'ps_views';         // 閲覧専用の写し（合言葉を知っていれば、ログインなしで読める）
+const VIEWADMIN = 'ps_viewadmin'; // 写しがどのグループのものか（メンバーだけが読める）
 
 export function createBackend() {
   const app = initializeApp(firebaseConfig, 'place-saver');
@@ -29,7 +31,7 @@ export function createBackend() {
   const readGroup = (snap) => {
     if (!snap.exists()) return null;
     const d = snap.data();
-    return { id: snap.id, name: d.name || '', members: d.members || [], memberNames: d.memberNames || {} };
+    return { id: snap.id, name: d.name || '', members: d.members || [], memberNames: d.memberNames || {}, viewToken: d.viewToken || '' };
   };
 
   return {
@@ -77,6 +79,40 @@ export function createBackend() {
     removePlace(groupId, id) {
       me();
       return deleteDoc(doc(placesOf(groupId), id));
+    },
+
+    // ---- 閲覧専用リンク（ログインなしで見られる写し） ----
+    async enableView(groupId, name) {
+      const uid = me();
+      const admin = await addDoc(collection(db, VIEWADMIN), { groupId, createdBy: uid, createdAt: serverTimestamp() });
+      await setDoc(doc(db, VIEWS, admin.id), { name, createdAt: serverTimestamp() });
+      await updateDoc(groupDoc(groupId), { viewToken: admin.id });
+      return admin.id;
+    },
+    async disableView(groupId, token) {
+      me();
+      const snap = await getDocs(collection(db, VIEWS, token, 'places'));
+      await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
+      await updateDoc(groupDoc(groupId), { viewToken: deleteField() });
+      await deleteDoc(doc(db, VIEWS, token));
+      await deleteDoc(doc(db, VIEWADMIN, token));
+    },
+    syncViewPlace(token, place) {
+      me();
+      return setDoc(doc(db, VIEWS, token, 'places', place.id), JSON.parse(JSON.stringify(place)));
+    },
+    removeViewPlace(token, id) {
+      me();
+      return deleteDoc(doc(db, VIEWS, token, 'places', id));
+    },
+    // ログインなしで読む（閲覧する友達の側）。写しがなければ exists が false。
+    watchView(token, callback, onError) {
+      let meta;
+      let list = null;
+      const emit = () => { if (meta !== undefined && list) callback({ exists: Boolean(meta), name: meta?.name || '', places: list }); };
+      const s1 = onSnapshot(doc(db, VIEWS, token), snap => { meta = snap.exists() ? snap.data() : null; emit(); }, onError);
+      const s2 = onSnapshot(collection(db, VIEWS, token, 'places'), snap => { list = snap.docs.map(d => ({ ...d.data(), id: d.id })); emit(); }, onError);
+      return () => { s1(); s2(); };
     },
   };
 }

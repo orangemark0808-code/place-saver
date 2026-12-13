@@ -99,7 +99,7 @@ function renderFilters() {
   fillSelect($('fStatus'), STATUSES.map(s => [s.id, s.label]), filters.status, '状態');
   const pending = places.filter(p => !isOrganized(p)).length;
   const inbox = $('inbox');
-  inbox.hidden = pending === 0;
+  inbox.hidden = pending === 0 || store.kind === 'view';
   inbox.textContent = filters.unorganized ? '未整理だけを表示中（押すと全部に戻ります）' : `未整理 ${pending}件（地域かジャンルが未入力）`;
   inbox.setAttribute('aria-pressed', String(filters.unorganized));
   const pins = places.filter(isPinned).length;
@@ -128,7 +128,7 @@ function card(place) {
       el('span', { class: 'card-title' }, displayName(place)),
       el('span', { class: 'card-meta' }, sub.map(x => el('span', {}, x))),
     ),
-    el('button', {
+    store.kind !== 'view' && el('button', {
       type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
       'aria-label': place.pinned ? 'ピン留めを外す' : 'ピン留めする',
       onClick: () => {
@@ -157,7 +157,8 @@ function renderList() {
   $('count').textContent = places.length ? `${shown.length}件を表示` : '';
   const empty = $('empty');
   empty.hidden = shown.length > 0;
-  empty.textContent = places.length
+  empty.textContent = store.kind === 'view' ? 'まだ何もありません。'
+    : places.length
     ? '条件に合う場所がありません。絞り込みを変えてみてください。'
     : 'まだ何もありません。インスタの共有メニューから「Place Saver」を選ぶか、右上の「追加」でURLを貼り付けてください。';
 }
@@ -168,10 +169,13 @@ function render() {
   renderList();
   const info = $('storeInfo');
   const gid = localStore.getSetting('groupId', '');
-  if (store.kind === 'cloud') {
+  if (store.kind === 'view') {
+    info.textContent = '閲覧専用（ログイン不要）';
+  } else if (store.kind === 'cloud') {
     const n = store.group?.members?.length;
     info.textContent = `共有中：${store.group?.name || '…'}${n ? `（${n}人）` : ''}`;
   } else info.textContent = gid ? 'ログインすると共有リストに切り替わります（いまはこの端末のリスト）' : 'この端末に保存中';
+  if (store.kind === 'view') return;
   $('shareBtn').textContent = store.kind === 'cloud' ? '共有の設定' : gid ? 'ログインして共有へ' : '友達と共有';
 }
 
@@ -200,6 +204,7 @@ function field(label, ...inputs) {
 }
 
 function openSheet(id) {
+  if (store.kind === 'view') { openViewSheet(id); return; }
   const existing = id ? places.find(p => p.id === id) : null;
   const draft = existing
     ? { ...existing, pinned: isPinned(existing) }
@@ -478,6 +483,62 @@ async function takeShare() {
   await handleShared(shared);
 }
 
+// ---- 閲覧専用（ログインなしで見る側） ------------------------------------
+function openViewSheet(id) {
+  const place = places.find(p => p.id === id);
+  if (!place) return;
+  const dlg = $('sheet');
+  dlg.dataset.kind = 'view';
+  const gc = genreColor(place.genre);
+  const area = [place.pref, normalizeCity(place.city)].filter(Boolean).join(' ');
+  const map = mapsUrl(place);
+  const row = (label, value) => value ? [el('dt', {}, label), el('dd', {}, value)] : [];
+  let cover = null;
+  if (place.photo) {
+    const img = el('img', { class: 'crop-img', src: place.photo, alt: '' });
+    applyCrop(img, place.photoCrop);
+    cover = el('div', { class: 'crop-frame' }, img);
+  }
+  const ev = place.type === 'event' ? place.eventDate : '';
+  const body = el('div', { class: 'view-detail' },
+    cover,
+    el('span', { class: 'tag' }, place.genre || typeInfo(place.type).label),
+    el('h2', { style: `color:${gc.fg}` }, displayName(place)),
+    el('dl', {},
+      ...row('地域', area), ...row('住所', place.address), ...row('開催日', ev),
+      ...row('状態', place.status === 'went' ? '行った' : '行きたい'), ...row('メモ', place.memo)),
+    el('div', { class: 'links' },
+      map && el('a', { class: 'btn', href: map, target: '_blank', rel: 'noopener' }, 'Googleマップで開く'),
+      place.url && el('a', { class: 'btn', href: place.url, target: '_blank', rel: 'noopener' }, sourceLabel(place.url) + 'で投稿を見る')),
+  );
+  dlg.replaceChildren(
+    el('div', { class: 'sheet-head' }, el('strong', {}, typeInfo(place.type).label), el('button', { type: 'button', class: 'btn', onClick: () => dlg.close() }, '閉じる')),
+    el('div', { class: 'sheet-body' }, body));
+  dlg.showModal();
+}
+
+async function startViewer(token) {
+  document.body.classList.add('viewer');
+  for (const id of ['addBtn', 'shareBtn', 'backupBtn']) $(id).hidden = true;
+  store = {
+    kind: 'view', groupId: '', load: () => places, getSetting: (_k, d) => d, setSetting() {}, save() {}, remove() {},
+    exportJson: () => '', importJson: () => 0,
+  };
+  places = [];
+  const banner = $('viewBanner');
+  banner.hidden = false;
+  banner.textContent = '読み込んでいます…';
+  render();
+  try {
+    const backend = await getBackend();
+    backend.watchView(token, v => {
+      places = v.places;
+      banner.textContent = v.exists ? `閲覧専用：${v.name}（見るだけです。編集はできません）` : 'このリンクは無効になったか、まちがっているようです。送ってくれた友達に、確かめてください。';
+      render();
+    }, () => { banner.textContent = '読み込めませんでした。通信状態をご確認ください。'; });
+  } catch { banner.textContent = '読み込めませんでした。通信状態をご確認ください。'; }
+}
+
 // ---- バックアップ ----------------------------------------------
 function openBackup() {
   const dlg = $('sheet');
@@ -587,6 +648,32 @@ async function shareAction(fn) {
   } finally { sharing.busy = false; refreshShareSheet(); }
 }
 
+// 閲覧専用リンク（ログインなしで、見るだけ）の操作欄。
+function viewSection() {
+  const token = store.group?.viewToken;
+  const label = el('span', { class: 'label' }, '閲覧専用リンク（友達はログイン不要）');
+  if (!token) {
+    return el('div', { class: 'field' }, label,
+      el('p', { class: 'sub' }, '友達が、ログインなしで、見るだけのリンクを作ります。編集はできません。ピン留めは見えません。'),
+      el('button', { type: 'button', class: 'btn', disabled: sharing.busy, onClick: () => shareAction(async () => {
+        await store.enableView();
+        toast('閲覧専用リンクを作りました。');
+      }) }, '閲覧専用リンクを作る'));
+  }
+  const link = `${location.origin}${location.pathname}?view=${token}`;
+  return el('div', { class: 'field' }, label,
+    el('p', { class: 'sub' }, 'リンクを知っている人は、誰でも見られます（住所やメモも見えます）。送る相手にご注意ください。見せたくなくなったら、リンクを無効にできます。'),
+    el('input', { type: 'text', readOnly: true, value: link, onFocus: e => e.target.select() }),
+    el('div', { class: 'row2' },
+      el('button', { type: 'button', class: 'btn', onClick: async () => { try { await navigator.clipboard.writeText(link); toast('リンクをコピーしました。'); } catch { toast('コピーできませんでした。リンクを長押ししてコピーしてください。'); } } }, 'リンクをコピー'),
+      navigator.share ? el('button', { type: 'button', class: 'btn', onClick: () => navigator.share({ title: 'Place Saver', text: '行きたい場所のリストです（見るだけ）', url: link }).catch(() => {}) }, '送る…') : el('span')),
+    el('button', { type: 'button', class: 'btn danger', disabled: sharing.busy, onClick: () => shareAction(async () => {
+      if (!confirm('閲覧専用リンクを無効にしますか？\n友達は見られなくなります。あとで、新しいリンクを作れます。')) return;
+      await store.disableView();
+      toast('リンクを無効にしました。');
+    }) }, 'このリンクを無効にする'));
+}
+
 function openShare(opts = {}) {
   const dlg = $('sheet');
   if (opts.joinCode) sharing.joinCode = opts.joinCode;
@@ -633,6 +720,7 @@ function openShare(opts = {}) {
           navigator.share ? el('button', { type: 'button', class: 'btn', onClick: () => navigator.share({ title: 'Place Saver', text: `「${g?.name || '行きたい場所'}」に参加してね`, url: link }).catch(() => {}) }, '送る…') : el('span')),
         el('p', { class: 'sub' }, '招待コード：' + store.groupId)),
       field('友達に表示される名前', nameInput),
+      viewSection(),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'その他'),
         el('button', { type: 'button', class: 'btn', disabled: sharing.busy, onClick: () => shareAction(async () => {
           if (!confirm('共有をやめますか？\n共有リストの内容は、この端末にコピーを残します。友達のリストには影響しません。')) return;
@@ -711,11 +799,14 @@ $('fStatus').addEventListener('change', e => { filters.status = e.target.value; 
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 
 // 招待リンク（?join=…）から開かれたときの招待コード。
+const viewParam = new URLSearchParams(location.search).get('view');
 const joinParam = new URLSearchParams(location.search).get('join');
 if (joinParam) history.replaceState(null, '', location.pathname);
 
 render();
-(async () => {
+if (viewParam) {
+  startViewer(viewParam); // 閲覧専用：ログインも、共有の受け取りも使わない
+} else (async () => {
   // 共有リストを使っている人は、先に接続して、届いた共有が二重に保存されないようにする。
   if (localStore.getSetting('groupId', '')) {
     try { await connectCloud(); if (store.kind === 'cloud') await store.whenReady(); places = store.load(); render(); } catch { /* 接続できなければ、この端末のリストで続ける */ }

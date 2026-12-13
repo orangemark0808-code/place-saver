@@ -26,12 +26,36 @@ match /ps_groups/{groupId} {
     // メンバーが、グループ名の変更や、共有から抜ける操作をする
     || (
       request.auth.uid in resource.data.members
-      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'members', 'memberNames'])
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'members', 'memberNames', 'viewToken'])
     )
   );
 
   match /places/{placeId} {
     allow read, write: if request.auth != null
       && request.auth.uid in get(/databases/$(database)/documents/ps_groups/$(groupId)).data.members;
+  }
+}
+
+// ---- 閲覧専用リンク（ログインなしで、見るだけ） ----
+// ・ps_views/{合言葉} と、その下の places は、合言葉（20文字ほどのランダムな文字列）を知っている人なら、
+//   ログインなしで「1件ずつ」「その合言葉の下だけ」読める。書き込めるのは、そのグループのメンバーだけ。
+// ・ps_viewadmin は、写しがどのグループのものかを持つ。グループのメンバーだけが読み書きできる（合言葉の持ち主の確認用）。
+match /ps_viewadmin/{token} {
+  allow create: if request.auth != null
+    && request.resource.data.createdBy == request.auth.uid
+    && request.auth.uid in get(/databases/$(database)/documents/ps_groups/$(request.resource.data.groupId)).data.members;
+  allow read, delete: if request.auth != null
+    && request.auth.uid in get(/databases/$(database)/documents/ps_groups/$(resource.data.groupId)).data.members;
+}
+
+match /ps_views/{token} {
+  allow get: if true;
+  allow create, update, delete: if request.auth != null
+    && request.auth.uid in get(/databases/$(database)/documents/ps_groups/$(get(/databases/$(database)/documents/ps_viewadmin/$(token)).data.groupId)).data.members;
+
+  match /places/{placeId} {
+    allow get, list: if true;
+    allow write: if request.auth != null
+      && request.auth.uid in get(/databases/$(database)/documents/ps_groups/$(get(/databases/$(database)/documents/ps_viewadmin/$(token)).data.groupId)).data.members;
   }
 }

@@ -12,7 +12,9 @@ export function createFakeServer() {
     if (!g.members.includes(uid)) throw fail('permission-denied', '権限がありません。');
     return g;
   };
-  const view = g => ({ id: g.id, name: g.name, members: [...g.members], memberNames: { ...g.memberNames } });
+  const view = g => ({ id: g.id, name: g.name, members: [...g.members], memberNames: { ...g.memberNames }, viewToken: g.viewToken || '' });
+  const views = new Map(); // 閲覧専用の写し（合言葉 → 内容）
+  const viewNeed = (uid, token) => { const v = views.get(token); if (!v) throw fail('not-found', 'なし'); need(uid, v.groupId); return v; };
   const ops = {
     createGroup(uid, { name, displayName }) {
       const id = `grp${String(++seq).padStart(17, '0')}`;
@@ -34,6 +36,23 @@ export function createFakeServer() {
     listPlaces(uid, id) { return [...need(uid, id).places.values()]; },
     savePlace(uid, id, place) { need(uid, id).places.set(place.id, JSON.parse(JSON.stringify(place))); },
     removePlace(uid, id, placeId) { need(uid, id).places.delete(placeId); },
+    enableView(uid, id, name) {
+      const g = need(uid, id);
+      const token = `view${String(++seq).padStart(16, '0')}`;
+      views.set(token, { groupId: id, name, places: new Map() });
+      g.viewToken = token;
+      return token;
+    },
+    disableView(uid, id, token) {
+      const g = need(uid, id);
+      viewNeed(uid, token);
+      views.delete(token);
+      delete g.viewToken;
+    },
+    syncViewPlace(uid, token, place) { viewNeed(uid, token).places.set(place.id, JSON.parse(JSON.stringify(place))); },
+    removeViewPlace(uid, token, placeId) { viewNeed(uid, token).places.delete(placeId); },
+    // ログインなしで読める（合言葉を知っていれば）
+    getView(token) { const v = views.get(token); return v ? { exists: true, name: v.name, places: [...v.places.values()] } : { exists: false, name: '', places: [] }; },
   };
   return {
     call(op, ...args) { return ops[op](...args); },
@@ -74,5 +93,10 @@ export function fakeBackendInit({ user }) {
     watchPlaces: (id, cb, err) => watch(() => globalThis.__srv('listPlaces', uid(), id), cb, err),
     savePlace: (id, place) => globalThis.__srv('savePlace', uid(), id, place),
     removePlace: (id, pid) => globalThis.__srv('removePlace', uid(), id, pid),
+    enableView: (id, name) => globalThis.__srv('enableView', uid(), id, name),
+    disableView: (id, token) => globalThis.__srv('disableView', uid(), id, token),
+    syncViewPlace: (token, place) => globalThis.__srv('syncViewPlace', uid(), token, place),
+    removeViewPlace: (token, pid) => globalThis.__srv('removeViewPlace', uid(), token, pid),
+    watchView: (token, cb, err) => watch(() => globalThis.__srv('getView', token), cb, err),
   };
 }

@@ -79,3 +79,12 @@ npm test                                              # ロジックのテスト
 NODE_PATH=$(npm root -g) node scripts/e2e-share.mjs   # 友達との共有の動作確認（偽のサーバーで2人分）
 NODE_PATH=$(npm root -g) node scripts/e2e.mjs         # 画面の動作確認と撮影（Android/iPad縦横/PC）
 ```
+
+## 閲覧専用リンク（友達はログイン不要）
+
+共有リストを使っている人が、「友達と共有」→「閲覧専用リンクを作る」で作ります。リンクを開いた人は、ログインなしで一覧と詳細を見られます（編集・追加・ピン留めはできません）。
+
+- リンクの合言葉を知っている人は、誰でも見られます（住所やメモも見えます）。
+- 「このリンクを無効にする」で、いつでも見られなくできます。
+- ピン留めは、人ごとの好みなので、閲覧専用の写しには入れません。
+- 使う前に、`firestore.rules.proposed` の新しい部分（`ps_viewadmin` と `ps_views`、および `ps_groups` の更新ルールの `viewToken`）を、Firebase の Firestore ルールに反映する必要があります。
