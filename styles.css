@@ -80,3 +80,10 @@ main { padding: 0 12px 24px; max-width: 760px; margin: 0 auto; }
 .pin[aria-pressed="true"] { opacity: 1; filter: none; }
 .card-main { padding-right: 40px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--ok-bg); }
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.check input { width: 22px; height: 22px; flex: 0 0 auto; }
+.foot { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 8px; }
+.foot #storeInfo { flex-basis: 100%; }
+button[disabled] { opacity: .5; }

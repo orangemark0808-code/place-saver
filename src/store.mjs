@@ -47,7 +47,7 @@ export function createLocalStore(storage = globalThis.localStorage) {
       const have = new Map(this.load().map(p => [p.id, p]));
       let added = 0;
       for (const p of incoming) {
-        if (!p || !p.id || !p.url) continue;
+        if (!p || !p.id || (!p.url && !p.name)) continue;
         if (!have.has(p.id)) added += 1;
         have.set(p.id, p);
       }

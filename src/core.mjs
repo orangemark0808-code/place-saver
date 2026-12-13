@@ -247,7 +247,7 @@ export function isOrganized(place) {
   return Boolean(place.pref && place.genre);
 }
 
-export function createPlace({ url, name = '', type = 'shop', memo = '', now = Date.now(), addedBy = '', pref = DEFAULT_PREF }) {
+export function createPlace({ url, name = '', type = 'shop', memo = '', now = Date.now(), addedBy = '', addedByName = '', pref = DEFAULT_PREF }) {
   return {
     id: 'p' + now.toString(36) + Math.random().toString(36).slice(2, 7),
     url,
@@ -263,6 +263,7 @@ export function createPlace({ url, name = '', type = 'shop', memo = '', now = Da
     pinned: false,
     eventDate: '',
     addedBy,
+    addedByName,
     createdAt: now,
     updatedAt: now,
   };
@@ -322,4 +323,15 @@ export function eventState(place, today = new Date()) {
 
 export function typeInfo(id) {
   return TYPES.find(t => t.id === id) || TYPES[0];
+}
+
+// 招待コード。リンク（?join=…）をそのまま貼られても、コードだけ貼られても受け取れる。
+export function parseJoinCode(text) {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  try {
+    const joined = new URL(t).searchParams.get('join');
+    if (joined) return joined.trim();
+  } catch { /* URLでなければ、コードそのものとして扱う */ }
+  return /^[A-Za-z0-9]{10,40}$/.test(t) ? t : '';
 }

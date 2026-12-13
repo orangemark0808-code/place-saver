@@ -2,16 +2,28 @@ import {
   TYPES, GENRES, STATUSES, PREFECTURES,
   parseShareParams, extractUrl, urlKey, sourceLabel, detectFromText, mapsUrl,
   createPlace, displayName, filterPlaces, isOrganized, usedPrefectures,
-  recentValues, usedCities, eventState, typeInfo, normalizeCity, DEFAULT_PREF, cleanOcrText,
+  recentValues, usedCities, eventState, typeInfo, normalizeCity, DEFAULT_PREF, cleanOcrText, parseJoinCode,
 } from './core.mjs';
 import { createLocalStore } from './store.mjs';
+import { createCloudStore, placesToMigrate, isPinnedBy, withPinned } from './cloud.mjs';
 import { createOcr, recognizeAll } from './ocr.mjs';
 import { takeSharedInbox } from './share.mjs';
+import { VERSION, BUILD_DATE } from './version.mjs';
 
-const store = createLocalStore();
+const localStore = createLocalStore(); // この端末の保存先（端末ごとの設定もここ）
+let store = localStore;               // いま使っている保存先（共有リストに入ると cloud になる）
 const $ = id => document.getElementById(id);
 const filters = { type: '', pref: '', genre: '', status: '', q: '', unorganized: false, pinned: false };
-const defaultPref = () => store.getSetting('defaultPref', DEFAULT_PREF);
+const defaultPref = () => localStore.getSetting('defaultPref', DEFAULT_PREF);
+const session = { backend: null, user: null, connecting: null };
+const sharing = { joinCode: '', busy: false };
+const pinUid = () => (store.kind === 'cloud' && session.user ? session.user.uid : '');
+const isPinned = p => isPinnedBy(p, pinUid());
+const myName = () => localStore.getSetting('myName', '') || session.user?.name || '';
+function newPlace(opts) {
+  const u = store.kind === 'cloud' ? session.user : null;
+  return createPlace({ pref: defaultPref(), addedBy: u?.uid || '', addedByName: u ? myName() : '', ...opts });
+}
 const RECENT_MS = 10 * 60 * 1000; // 続けて共有したものを同じ場所にまとめる時間
 let ocrEngine = null;
 const getOcr = () => globalThis.__placeSaverOcr || (ocrEngine ??= createOcr());
@@ -79,7 +91,7 @@ function renderFilters() {
   inbox.hidden = pending === 0;
   inbox.textContent = filters.unorganized ? '✓ 未整理だけを表示中（もどす）' : `未整理 ${pending}件（地域かジャンルが未入力）`;
   inbox.setAttribute('aria-pressed', String(filters.unorganized));
-  const pins = places.filter(p => p.pinned).length;
+  const pins = places.filter(isPinned).length;
   const pinBtn = $('pinFilter');
   pinBtn.hidden = pins === 0 && !filters.pinned;
   pinBtn.textContent = `📌 ${pins}`;
@@ -96,7 +108,10 @@ function card(place) {
     el('button', {
       type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
       'aria-label': place.pinned ? 'ピン留めを外す' : 'ピン留めする',
-      onClick: () => { place.pinned = !place.pinned; persist(place); render(); },
+      onClick: () => {
+        const original = places.find(p => p.id === place.id);
+        if (original) { persist(withPinned(original, pinUid(), !place.pinned)); render(); }
+      },
     }, '📌'),
     el('button', { type: 'button', class: 'card-main', onClick: () => openSheet(place.id) },
       el('span', { class: 'card-title' }, t.icon + ' ' + displayName(place)),
@@ -108,6 +123,7 @@ function card(place) {
         place.type === 'event' && place.eventDate && el('span', { class: 'tag' }, place.eventDate),
       ),
       place.memo && el('span', { class: 'card-memo' }, place.memo),
+      store.kind === 'cloud' && place.addedByName && el('span', { class: 'card-memo' }, `${place.addedByName}さんが追加`),
     ),
     el('span', { class: 'card-actions' },
       map && el('a', { class: 'btn small', href: map, target: '_blank', rel: 'noopener' }, '地図'),
@@ -117,7 +133,7 @@ function card(place) {
 }
 
 function renderList() {
-  const shown = filterPlaces(places, filters);
+  const shown = filterPlaces(places.map(p => ({ ...p, pinned: isPinned(p) })), filters);
   $('list').replaceChildren(...shown.map(card));
   $('count').textContent = places.length ? `${shown.length}件を表示` : '';
   const empty = $('empty');
@@ -131,7 +147,13 @@ function render() {
   renderTabs();
   renderFilters();
   renderList();
-  $('storeInfo').textContent = store.kind === 'local' ? 'この端末に保存中' : '';
+  const info = $('storeInfo');
+  const gid = localStore.getSetting('groupId', '');
+  if (store.kind === 'cloud') {
+    const n = store.group?.members?.length;
+    info.textContent = `共有中：${store.group?.name || '…'}${n ? `（${n}人）` : ''}`;
+  } else info.textContent = gid ? 'ログインすると共有リストに切り替わります（いまはこの端末のリスト）' : 'この端末に保存中';
+  $('shareBtn').textContent = store.kind === 'cloud' ? '👥 共有の設定' : gid ? '👥 ログインして共有へ' : '👥 友達と共有';
 }
 
 // ---- 詳細・編集 -------------------------------------------------
@@ -155,10 +177,11 @@ function field(label, ...inputs) {
 function openSheet(id) {
   const existing = id ? places.find(p => p.id === id) : null;
   const draft = existing
-    ? { ...existing }
-    : createPlace({ url: '', type: store.getSetting('lastType', 'shop'), pref: defaultPref() });
+    ? { ...existing, pinned: isPinned(existing) }
+    : newPlace({ url: '', type: store.getSetting('lastType', 'shop') });
   const isNew = !existing;
   const dlg = $('sheet');
+  dlg.dataset.kind = 'edit';
 
   const nameInput = el('input', { type: 'text', value: draft.name, placeholder: '店名・場所の名前', onInput: e => { draft.name = e.target.value; refreshMap(); } });
   const urlInput = el('input', { type: 'url', value: draft.url, placeholder: 'https://www.instagram.com/p/…', inputMode: 'url', onInput: e => { draft.url = e.target.value.trim(); } });
@@ -250,7 +273,7 @@ function openSheet(id) {
       if (dup) { toast('同じ投稿はもう保存されています。'); dlg.close(); openSheet(dup.id); return; }
     }
     draft.city = normalizeCity(draft.city);
-    persist(draft);
+    persist(withPinned(draft, pinUid(), draft.pinned));
     store.setSetting('lastType', draft.type);
     dlg.close();
     render();
@@ -347,11 +370,11 @@ async function handleShared(shared) {
     const dup = places.find(p => p.url && urlKey(p.url) === urlKey(shared.url));
     if (dup) { place = dup; duplicate = true; }
     else if (lastPlace && !lastPlace.url) { place = lastPlace; place.url = shared.url; } // 先に届いたスクショにURLをつなぐ
-    else { place = createPlace({ url: shared.url, type: lastType, pref: defaultPref() }); created = true; }
+    else { place = newPlace({ url: shared.url, type: lastType }); created = true; }
   } else if (lastPlace) {
     place = lastPlace; // URLのあとにスクショだけ届いたときは、同じ場所に足す
   } else {
-    place = createPlace({ url: '', type: lastType, pref: defaultPref() });
+    place = newPlace({ url: '', type: lastType });
     created = true;
   }
   applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
@@ -387,6 +410,7 @@ async function takeShare() {
 // ---- バックアップ ----------------------------------------------
 function openBackup() {
   const dlg = $('sheet');
+  dlg.dataset.kind = 'backup';
   const area = el('textarea', { rows: 8, readOnly: true }, store.exportJson());
   const importArea = el('textarea', { rows: 5, placeholder: 'バックアップの文章をここに貼り付け' });
   dlg.replaceChildren(
@@ -405,9 +429,208 @@ function openBackup() {
   dlg.showModal();
 }
 
+// ---- 友達との共有 -----------------------------------------------------
+let lastSyncError = 0;
+function onSyncError(e) {
+  if (Date.now() - lastSyncError < 15000) return; // 同じお知らせを続けて出さない
+  lastSyncError = Date.now();
+  toast(e && e.code === 'permission-denied'
+    ? '共有リストを読み書きできません。参加していないか、Firebaseのルール設定がまだかもしれません。'
+    : 'うまく同期できませんでした。通信状態をご確認ください。（保存した内容は、つながったときに送られます）');
+}
+
+async function getBackend() {
+  session.backend ??= globalThis.__placeSaverBackend || (await import('./backend.mjs')).createBackend();
+  return session.backend;
+}
+
+// ログインの状態と、保存している共有リストから、使う保存先を決める。
+function attachStore() {
+  const gid = localStore.getSetting('groupId', '');
+  const want = session.user && gid ? gid : '';
+  if (store.kind === 'cloud' && store.groupId === want) return;
+  if (store.kind === 'cloud') store.stop();
+  if (want) {
+    store = createCloudStore({
+      backend: session.backend, local: localStore, groupId: want, onError: onSyncError,
+      onChange: () => { places = store.load(); render(); refreshShareSheet(); },
+    });
+    store.start();
+  } else {
+    store = localStore;
+  }
+  places = store.load();
+}
+
+// ログインの状態を見張り始める（最初の結果が届くまで待つ。電波が悪くても6秒で先へ進む）。
+function connectCloud() {
+  session.connecting ??= (async () => {
+    const backend = await getBackend();
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 6000);
+      backend.watchAuth(user => {
+        session.user = user;
+        attachStore();
+        render();
+        refreshShareSheet();
+        clearTimeout(timer);
+        resolve();
+      }, () => { clearTimeout(timer); resolve(); });
+    });
+  })().catch(err => { session.connecting = null; throw err; });
+  return session.connecting;
+}
+
+function refreshShareSheet() {
+  const dlg = $('sheet');
+  if (dlg.open && dlg.dataset.kind === 'share') openShare();
+}
+
+// この端末のリストを、共有リストへ移す（同じ投稿は入れない）。
+async function migrateLocal() {
+  await store.whenReady();
+  const uid = session.user.uid;
+  const list = placesToMigrate(localStore.load(), store.load(), urlKey);
+  for (const p of list) store.save(withPinned({ ...p, addedBy: p.addedBy || uid, addedByName: p.addedByName || myName() }, uid, Boolean(p.pinned)));
+  places = store.load();
+  return list.length;
+}
+
+async function enterGroup(groupId, { migrate }) {
+  localStore.setSetting('groupId', groupId);
+  attachStore();
+  await store.whenReady();
+  const moved = migrate ? await migrateLocal() : 0;
+  places = store.load();
+  render();
+  toast(moved ? `共有リストに入りました。この端末の${moved}件も入れました。` : '共有リストに入りました。');
+}
+
+async function shareAction(fn) {
+  if (sharing.busy) return;
+  sharing.busy = true;
+  try { await fn(); } catch (err) {
+    if (err && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) toast('ログインをやめました。');
+    else if (err && err.code === 'permission-denied') toast('共有の許可がまだ設定されていないようです。Firebaseのルール設定が必要です（READMEの「共有の準備」をご覧ください）。');
+    else toast(err?.message || '操作できませんでした。通信状態をご確認ください。');
+  } finally { sharing.busy = false; refreshShareSheet(); }
+}
+
+function openShare(opts = {}) {
+  const dlg = $('sheet');
+  if (opts.joinCode) sharing.joinCode = opts.joinCode;
+  dlg.dataset.kind = 'share';
+  const head = el('div', { class: 'sheet-head' }, el('strong', {}, '友達と共有'),
+    el('button', { type: 'button', class: 'btn', onClick: () => dlg.close() }, '閉じる'));
+  const show = (...body) => {
+    dlg.replaceChildren(head, el('div', { class: 'sheet-body' }, ...body));
+    if (!dlg.open) dlg.showModal();
+  };
+
+  if (!session.user && !session.connecting) {
+    show(el('p', { class: 'sub' }, '読み込んでいます…'));
+    connectCloud().catch(() => show(el('p', { class: 'note' }, '共有の部品を読み込めませんでした。通信状態をご確認ください。')));
+    return;
+  }
+  if (!session.user) {
+    show(
+      el('p', {}, 'Googleでログインすると、友達と同じ「行きたい場所」のリストを見たり、足したりできます。'),
+      sharing.joinCode && el('p', { class: 'note' }, '招待を受け取りました。ログインすると、参加の画面に進みます。'),
+      el('button', { type: 'button', class: 'primary', disabled: sharing.busy, onClick: () => shareAction(async () => { await (await getBackend()).login(); }) }, 'Googleでログイン'),
+      el('p', { class: 'sub' }, '共有しない場合は、いままでどおり、この端末の中だけに保存されます。'),
+    );
+    return;
+  }
+
+  const user = session.user;
+  const nameInput = el('input', { type: 'text', value: myName(), placeholder: '友達に表示される名前', maxLength: 20,
+    onChange: e => localStore.setSetting('myName', e.target.value.trim()) });
+
+  if (store.kind === 'cloud') {
+    const g = store.group;
+    const link = `${location.origin}${location.pathname}?join=${store.groupId}`;
+    const names = g ? Object.values(g.memberNames || {}).join('、') : '';
+    show(
+      el('div', { class: 'field' }, el('span', { class: 'label' }, '共有リスト'),
+        el('strong', {}, g?.name || '…'),
+        el('span', { class: 'sub' }, g ? `${g.members.length}人：${names}` : '読み込んでいます…')),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, '友達を招待する'),
+        el('p', { class: 'sub' }, 'このリンクを友達に送ってください。開いてログインすると、参加できます。'),
+        el('input', { type: 'text', readOnly: true, value: link, onFocus: e => e.target.select() }),
+        el('div', { class: 'row2' },
+          el('button', { type: 'button', class: 'btn', onClick: async () => { try { await navigator.clipboard.writeText(link); toast('リンクをコピーしました。'); } catch { toast('コピーできませんでした。リンクを長押ししてコピーしてください。'); } } }, 'リンクをコピー'),
+          navigator.share ? el('button', { type: 'button', class: 'btn', onClick: () => navigator.share({ title: 'Place Saver', text: `「${g?.name || '行きたい場所'}」に参加してね`, url: link }).catch(() => {}) }, '送る…') : el('span')),
+        el('p', { class: 'sub' }, '招待コード：' + store.groupId)),
+      field('友達に表示される名前', nameInput),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, 'その他'),
+        el('button', { type: 'button', class: 'btn', disabled: sharing.busy, onClick: () => shareAction(async () => {
+          if (!confirm('共有をやめますか？\n共有リストの内容は、この端末にコピーを残します。友達のリストには影響しません。')) return;
+          const gid = store.groupId;
+          const uid = session.user.uid;
+          // 共有リストの内容を、この端末用の形（自分のピン留めだけ）にして残す。
+          const copy = store.load().map(({ pinnedBy, ...p }) => ({ ...p, pinned: (pinnedBy || []).includes(uid) }));
+          await (await getBackend()).leaveGroup(gid);
+          localStore.setSetting('groupId', '');
+          attachStore();
+          localStore.importJson(JSON.stringify({ places: copy }));
+          places = store.load();
+          render();
+          toast('共有をやめました。いまのリストは、この端末に残してあります。');
+        }) }, '共有をやめる（この端末にコピーを残す）'),
+        el('button', { type: 'button', class: 'btn', onClick: () => shareAction(async () => { await (await getBackend()).logout(); toast('ログアウトしました。'); }) }, `ログアウト（${user.name}）`)),
+    );
+    return;
+  }
+
+  const localCount = localStore.load().length;
+  const migrate = el('input', { type: 'checkbox', checked: true });
+  const groupName = el('input', { type: 'text', value: 'みんなの行きたい場所', maxLength: 30 });
+  const code = el('input', { type: 'text', value: sharing.joinCode, placeholder: '招待リンクまたはコード', onInput: e => { sharing.joinCode = e.target.value; } });
+  show(
+    el('p', { class: 'sub' }, `${user.name} でログイン中`),
+    field('友達に表示される名前', nameInput),
+    localCount > 0 && el('label', { class: 'check' }, migrate, `この端末の保存済み${localCount}件も、共有リストに入れる`),
+    el('div', { class: 'field' }, el('span', { class: 'label' }, '新しい共有リストを作る'),
+      groupName,
+      el('button', { type: 'button', class: 'primary', disabled: sharing.busy, onClick: () => shareAction(async () => {
+        localStore.setSetting('myName', nameInput.value.trim());
+        const name = groupName.value.trim() || 'みんなの行きたい場所';
+        const id = await (await getBackend()).createGroup({ name, displayName: myName() });
+        await enterGroup(id, { migrate: migrate.checked });
+      }) }, '作る')),
+    el('div', { class: 'field' }, el('span', { class: 'label' }, '友達の共有リストに参加する'),
+      code,
+      el('button', { type: 'button', class: 'primary', disabled: sharing.busy, onClick: () => shareAction(async () => {
+        const id = parseJoinCode(code.value);
+        if (!id) { toast('招待リンクまたは招待コードを貼り付けてください。'); return; }
+        localStore.setSetting('myName', nameInput.value.trim());
+        await (await getBackend()).joinGroup(id, myName());
+        sharing.joinCode = '';
+        await enterGroup(id, { migrate: migrate.checked });
+      }) }, '参加する')),
+    el('button', { type: 'button', class: 'link', onClick: () => shareAction(async () => { await (await getBackend()).logout(); }) }, 'ログアウト'),
+  );
+}
+
+// ---- バージョンと更新の確認 ---------------------------------------
+async function checkUpdate() {
+  try {
+    const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const latest = await res.json();
+    if (String(latest.version) === VERSION) { toast(`最新の版です（v${VERSION}）。`); return; }
+    toast(`新しい版（v${latest.version}）があります。`, { label: '更新する', run: async () => {
+      try { (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* 更新できなくても再読み込みする */ }
+      location.reload();
+    } });
+  } catch { toast('更新を確認できませんでした。通信状態をご確認ください。'); }
+}
+$('versionBtn').textContent = `v${VERSION}（${BUILD_DATE}）`;
+$('versionBtn').addEventListener('click', checkUpdate);
+
 // ---- 起動 -------------------------------------------------------
 $('addBtn').addEventListener('click', () => openSheet(null));
 $('backupBtn').addEventListener('click', openBackup);
+$('shareBtn').addEventListener('click', () => openShare());
 $('pinFilter').addEventListener('click', () => { filters.pinned = !filters.pinned; render(); });
 $('inbox').addEventListener('click', () => { filters.unorganized = !filters.unorganized; render(); });
 $('q').addEventListener('input', e => { filters.q = e.target.value; renderList(); });
@@ -416,6 +639,17 @@ $('fGenre').addEventListener('change', e => { filters.genre = e.target.value; re
 $('fStatus').addEventListener('change', e => { filters.status = e.target.value; renderList(); });
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 
+// 招待リンク（?join=…）から開かれたときの招待コード。
+const joinParam = new URLSearchParams(location.search).get('join');
+if (joinParam) history.replaceState(null, '', location.pathname);
+
 render();
-takeShare();
+(async () => {
+  // 共有リストを使っている人は、先に接続して、届いた共有が二重に保存されないようにする。
+  if (localStore.getSetting('groupId', '')) {
+    try { await connectCloud(); if (store.kind === 'cloud') await store.whenReady(); places = store.load(); render(); } catch { /* 接続できなければ、この端末のリストで続ける */ }
+  }
+  await takeShare();
+  if (joinParam) openShare({ joinCode: parseJoinCode(joinParam) });
+})();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {});
