@@ -46,3 +46,11 @@ NODE_PATH=$(npm root -g) node scripts/e2e-share.mjs
 - 中核のロジックは `src/core.mjs`（共有の解釈、地域・ジャンルの判定、地図リンク、絞り込み）。画面は `src/main.mjs`。
 - 共有メニューの受け取りは `sw.js` と `src/share.mjs`（POST）。`manifest.webmanifest` の `share_target` と対になっている。
 - 新しい場所の地域の標準は大阪府（`DEFAULT_PREF`）。
+
+## デザインの方針（利用者との取り決め）
+
+- 書体と形は **OrangeMania UI** に合わせる（`/mytool` の `journal-editor/style.css` が基準）。本文・見出しは Nunito＋Zen Maru Gothic＋Noto Sans JP、ラベル・件数などの補足は DM Mono。影は使わず、細い線で区切る。角丸は 8 / 12 / 14px。
+- 配色は**ロイヤルブルー**（アクセント `#1f5eff`、文字・見出し `#0d1b3d`、背景 白）。**オレンジ系・緑系の色は使わない。緑と黒の組み合わせにもしない。くすんだ色にしない**（鮮やかで澄んだ色）。
+- **アイコン（絵文字・記号）は使わず**、文字だけで表す。
+- 一覧は、写真を大きく見せるカード（写真がないときは、種類ごとの色）。
+- 色・書体は `tests/design.test.mjs` で確認される。色やフォントを変えるときは、利用者に確認してから変える。
