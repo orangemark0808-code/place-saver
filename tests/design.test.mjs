@@ -12,9 +12,9 @@ test('OrangeMania UI の書体（本文・見出し・ラベル）を使う', as
   for (const family of ['Nunito', 'Zen+Maru+Gothic', 'DM+Mono', 'Noto+Sans+JP']) assert.ok(html.includes(family), `${family} を読み込んでいない`);
 });
 
-test('配色はロイヤルブルー。オレンジ系と緑は使わない', async () => {
+test('配色はターコイズ。オレンジ系と緑は使わない', async () => {
   const css = (await read('styles.css')).toLowerCase();
-  assert.ok(css.includes('--accent: #1f5eff'));
+  assert.ok(css.includes('--accent: #00a896'));
   const hexes = [...css.matchAll(/#([0-9a-f]{6})\b/g)].map(m => m[1]);
   const hue = hex => {
     const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);

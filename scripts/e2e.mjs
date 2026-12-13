@@ -164,7 +164,7 @@ for (const [name, viewport] of Object.entries(sizes)) {
     const style = await c.locator('img.thumb').getAttribute('style');
     assert.match(style, /width:\s*\d/, 'トリミングが一覧に反映される');
     const colors = await c.evaluate(li => ({ title: getComputedStyle(li.querySelector('.card-title')).color, tag: getComputedStyle(li.querySelector('.tag')).backgroundColor }));
-    assert.notEqual(colors.title, 'rgb(13, 27, 61)', '店名はジャンルの色になる');
+    assert.notEqual(colors.title, 'rgb(27, 36, 48)', '店名はジャンルの色になる');
     await page.screenshot({ path: `${out}/${name}-3c-after-crop.png` });
   }
   await page.fill('#q', '道玄坂');
