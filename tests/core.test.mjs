@@ -140,3 +140,13 @@ test('スクショ由来の文章から名前・住所・地域を判定', () =>
   assert.equal(detectFromText('【ひだまり食堂】おすすめ').name, 'ひだまり食堂');
   assert.equal(detectFromText('📍東京都渋谷区道玄坂1-2-3').name, null);
 });
+
+test('貼り付けた文章から店名を取る（【店名】・■店名・「」・項目名の【住所】は店名にしない）', () => {
+  const name = t => detectFromText(t).name;
+  assert.equal(name('【店名】麺屋むさし\n【住所】東京都渋谷区道玄坂1-2-3'), '麺屋むさし');
+  assert.equal(name('■店名 Cafe Hidamari\n大阪市北区'), 'Cafe Hidamari');
+  assert.equal(name('店名：麺屋むさし'), '麺屋むさし');
+  assert.equal(name('【営業時間】11時\n【麺屋むさし】'), '麺屋むさし');
+  assert.equal(name('大阪の絶景カフェ「テスト珈琲」に行ってきた'), 'テスト珈琲');
+  assert.equal(name('住所：大阪市北区梅田1-1'), null);
+});

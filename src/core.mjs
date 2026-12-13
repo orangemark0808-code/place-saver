@@ -178,11 +178,17 @@ export function normalizeCity(c) {
 
 // 「店名：〇〇」「【〇〇】」「📍〇〇」のような書き方から名前を拾う（住所らしい行は除く）。
 function detectName(src) {
-  const clip = v => v.replace(/[\s　]+$/, '').slice(0, 40);
-  const labeled = src.match(/(?:店名|名称|スポット名|施設名|宿名)[ 　]*[:：][ 　]*([^\n]+)/);
-  if (labeled) return clip(labeled[1]);
-  const bracket = src.match(/【([^】\n]{2,30})】/);
-  if (bracket) return clip(bracket[1]);
+  const clip = v => v.replace(/[\s　]+$/, '').replace(/^[\s　]+/, '').slice(0, 40);
+  const LABEL = '(?:店名|店舗名|お店の名前|名称|スポット名|施設名|宿名|イベント名)';
+  // 「店名：麺屋むさし」「【店名】麺屋むさし」「■店名 麺屋むさし」
+  const labeled = src.match(new RegExp(`[【\\[■●▼▶︎◆◎・\\s]*${LABEL}[】\\]]?[ 　]*[:：]?[ 　]*([^\\n]+)`));
+  if (labeled && clip(labeled[1])) return clip(labeled[1]);
+  // 【麺屋むさし】（【住所】【営業時間】などの項目名は除く）
+  const itemWords = /^(住所|アクセス|営業時間|定休日|電話|TEL|予約|場所|店名|MAP|map|メニュー|価格|料金|情報|お店情報|店舗情報)/;
+  for (const m of src.matchAll(/【([^】\n]{2,30})】/g)) if (!itemWords.test(m[1])) return clip(m[1]);
+  // 「麺屋むさし」『麺屋むさし』
+  const quoted = src.match(/[「『]([^」』\n]{2,30})[」』]/);
+  if (quoted) return clip(quoted[1]);
   const pin = src.match(/[📍📌][ 　]*([^\n]{2,40})/u);
   if (pin && !/[0-9０-９]/.test(pin[1]) && !PREFECTURES.some(p => pin[1].includes(p))) return clip(pin[1]);
   return null;
