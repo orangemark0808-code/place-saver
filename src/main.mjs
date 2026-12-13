@@ -2,14 +2,15 @@ import {
   TYPES, GENRES, STATUSES, PREFECTURES,
   parseShareParams, extractUrl, urlKey, sourceLabel, detectFromText, mapsUrl,
   createPlace, displayName, filterPlaces, isOrganized, usedPrefectures,
-  recentValues, usedCities, eventState, typeInfo, normalizeCity, DEFAULT_PREF, cleanOcrText, parseJoinCode,
+  recentValues, usedCities, genreColor, eventState, typeInfo, normalizeCity, DEFAULT_PREF, cleanOcrText, parseJoinCode,
 } from './core.mjs';
 import { createLocalStore } from './store.mjs';
 import { createCloudStore, placesToMigrate, isPinnedBy, withPinned } from './cloud.mjs';
 import { createOcr, recognizeAll } from './ocr.mjs';
 import { takeSharedInbox } from './share.mjs';
 import { VERSION, BUILD_DATE } from './version.mjs';
-import { makeThumbnail } from './image.mjs';
+import { makePhoto } from './image.mjs';
+import { applyCrop, createCropEditor } from './cropui.mjs';
 
 const localStore = createLocalStore(); // この端末の保存先（端末ごとの設定もここ）
 let store = localStore;               // いま使っている保存先（共有リストに入ると cloud になる）
@@ -116,17 +117,17 @@ function card(place) {
   const area = [place.pref, normalizeCity(place.city)].filter(Boolean).join(' ');
   const ev = eventState(place);
   const sub = [area || '地域未入力', place.status === 'went' ? '行った' : '行きたい', ev === 'past' ? '終了' : '', place.type === 'event' ? place.eventDate : ''].filter(Boolean);
-  return el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') + (place.pinned ? ' pinned' : '') },
+  const gc = genreColor(place.genre);
+  const thumb = place.photo ? el('img', { class: 'thumb', src: place.photo, alt: '', loading: 'lazy' }) : null;
+  if (thumb) applyCrop(thumb, place.photoCrop);
+  const li = el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') + (place.pinned ? ' pinned' : '') },
     el('button', { type: 'button', class: 'card-main hero', onClick: () => openSheet(place.id) },
-      place.photo
-        ? el('img', { class: 'thumb', src: place.photo, alt: '', loading: 'lazy' })
-        : el('span', { class: 'ph ' + place.type, 'aria-hidden': 'true' }, t.mark),
-      el('span', { class: 'shade' }),
+      thumb || el('span', { class: 'ph ' + place.type, 'aria-hidden': 'true' }, t.mark),
       el('span', { class: 'tag' + (place.genre ? '' : ' todo') }, place.genre || 'ジャンル未入力'),
-      el('span', { class: 'hero-text' },
-        el('span', { class: 'card-title' }, displayName(place)),
-        el('span', { class: 'card-meta' }, sub.map(x => el('span', {}, x))),
-      ),
+    ),
+    el('button', { type: 'button', class: 'card-head', onClick: () => openSheet(place.id) },
+      el('span', { class: 'card-title' }, displayName(place)),
+      el('span', { class: 'card-meta' }, sub.map(x => el('span', {}, x))),
     ),
     el('button', {
       type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
@@ -145,6 +146,10 @@ function card(place) {
       ),
     ),
   );
+  li.style.setProperty('--g-bg', gc.bg);
+  li.style.setProperty('--g-fg', gc.fg);
+  li.style.setProperty('--g-on', gc.on);
+  return li;
 }
 
 function renderList() {
@@ -172,17 +177,23 @@ function render() {
 }
 
 // ---- 詳細・編集 -------------------------------------------------
-function chipGroup(items, current, onPick, { allowClear = true } = {}) {
+function chipGroup(items, current, onPick, { allowClear = true, colored = false } = {}) {
   const wrap = el('div', { class: 'chips' });
   const draw = value => {
     wrap.replaceChildren(...items.map(([id, label]) => el('button', {
-      type: 'button', class: 'chip', 'aria-pressed': String(value === id),
+      type: 'button', class: 'chip' + (colored ? ' colored' : ''), 'aria-pressed': String(value === id),
+      style: colored ? chipStyle(id) : null,
       onClick: () => { const next = allowClear && value === id ? '' : id; onPick(next); draw(next); },
     }, label)));
   };
   draw(current);
   wrap.redraw = draw;
   return wrap;
+}
+
+function chipStyle(genre) {
+  const c = genreColor(genre);
+  return `--g-bg:${c.bg};--g-fg:${c.fg};--g-on:${c.on}`;
 }
 
 function field(label, ...inputs) {
@@ -228,7 +239,7 @@ function openSheet(id) {
 
   let genreChips;
   const drawGenres = () => {
-    genreChips = chipGroup(GENRES[draft.type].map(g => [g.id, g.id]), draft.genre, v => { draft.genre = v; });
+    genreChips = chipGroup(GENRES[draft.type].map(g => [g.id, g.id]), draft.genre, v => { draft.genre = v; }, { colored: true });
     genreBox.replaceChildren(genreChips);
   };
   const genreBox = el('div');
@@ -266,7 +277,7 @@ function openSheet(id) {
     e.target.value = '';
     if (!files.length) return;
     ocrStatus.hidden = false;
-    if (!draft.photo) { try { draft.photo = await makeThumbnail(files[0]); drawPhoto(); } catch { /* 写真にできなくても、読み取りは続ける */ } }
+    if (!draft.photo) { try { Object.assign(draft, await makePhoto(files[0])); drawPhoto(); } catch { /* 写真にできなくても、読み取りは続ける */ } }
     try {
       const raw = await recognizeAll(getOcr(), files, p => { ocrStatus.textContent = ocrProgressText(p); });
       const text = cleanOcrText(raw);
@@ -279,19 +290,18 @@ function openSheet(id) {
     }
   } });
   const ocrBtn = el('button', { type: 'button', class: 'btn', onClick: () => fileInput.click() }, 'スクショから読み取る');
-  const photoImg = el('img', { class: 'photo-prev', alt: '' });
+  const cropper = createCropEditor(crop => { draft.photoCrop = crop; });
   const drawPhoto = () => {
-    photoImg.hidden = !draft.photo;
-    if (draft.photo) photoImg.src = draft.photo; else photoImg.removeAttribute('src');
+    cropper.set(draft.photo, draft.photoCrop);
     photoClear.hidden = !draft.photo;
   };
   const photoInput = el('input', { type: 'file', accept: 'image/*', hidden: true, onChange: async e => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    try { draft.photo = await makeThumbnail(file); drawPhoto(); } catch { toast('写真を読み込めませんでした。'); }
+    try { Object.assign(draft, await makePhoto(file)); drawPhoto(); } catch { toast('写真を読み込めませんでした。'); }
   } });
-  const photoClear = el('button', { type: 'button', class: 'btn', onClick: () => { draft.photo = ''; drawPhoto(); } }, '写真を外す');
+  const photoClear = el('button', { type: 'button', class: 'btn', onClick: () => { draft.photo = ''; draft.photoCrop = null; drawPhoto(); } }, '写真を外す');
   const pinChip = chipGroup([['1', 'ピン留め']], draft.pinned ? '1' : '', v => { draft.pinned = v === '1'; });
 
   const save = () => {
@@ -321,7 +331,7 @@ function openSheet(id) {
       field('投稿のURL（なくても可）', el('div', { class: 'row' }, urlInput, pasteBtn)),
       draft.url && !isNew && el('a', { class: 'btn', href: draft.url, target: '_blank', rel: 'noopener' }, sourceLabel(draft.url) + 'で投稿を見る'),
       el('div', { class: 'field' }, el('span', { class: 'label' }, '写真'),
-        photoImg,
+        cropper.el,
         el('div', { class: 'row2' }, el('button', { type: 'button', class: 'btn', onClick: () => photoInput.click() }, '写真を選ぶ'), photoClear),
         photoInput),
       field('名前', nameInput),
@@ -413,7 +423,7 @@ async function handleShared(shared) {
   }
   applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
   if (shared.files.length && !place.photo) {
-    try { place.photo = await makeThumbnail(shared.files[0]); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
+    try { Object.assign(place, await makePhoto(shared.files[0])); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
   }
   persist(place);
   store.setSetting('lastShare', { id: place.id, at: now });

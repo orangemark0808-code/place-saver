@@ -139,14 +139,34 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.locator('.card', { hasText: '古民家カフェ' }).locator('.card-main').click();
   // 写真を選ぶ → 保存 → 一覧に写真が出る
   await page.setInputFiles('#sheet input[type=file][accept="image/*"] >> nth=0', new URL('../icon-192.png', import.meta.url).pathname);
-  await page.waitForFunction(() => !document.querySelector('#sheet .photo-prev').hidden);
+  await page.waitForFunction(() => !document.querySelector('#sheet .crop').hidden && document.querySelector('#sheet .crop-img').naturalWidth > 0);
+  // トリミング：ドラッグで位置、スライダーで拡大
+  const before = await page.locator('#sheet .crop-img').getAttribute('style');
+  const fb = await page.locator('#sheet .crop-frame').boundingBox();
+  await page.locator('#sheet .crop-range').fill('2');
+  await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(fb.x + fb.width / 2 - 40, fb.y + fb.height / 2 - 20, { steps: 4 });
+  await page.mouse.up();
+  const after = await page.locator('#sheet .crop-img').getAttribute('style');
+  assert.notEqual(before, after, 'トリミングで写真の位置・大きさが変わる');
   await page.screenshot({ path: `${out}/${name}-3b-sheet-photo.png` });
+  await page.locator('#sheet .chip.colored >> nth=0').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${out}/${name}-3d-sheet-genres.png` });
   await page.locator('#sheet summary').click();
   await page.setInputFiles('#sheet input[type=file] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) });
   await page.waitForFunction(() => document.querySelector('#sheet .detect textarea').value.includes('道玄坂'));
   assert.equal(await page.locator('#sheet input[placeholder^="分かれば"]').inputValue(), '東京都渋谷区道玄坂1-2-3');
   await page.locator('#sheet .primary').click();
   await page.waitForFunction(() => !document.getElementById('sheet').open);
+  {
+    const c = page.locator('.card', { hasText: '古民家カフェ' });
+    const style = await c.locator('img.thumb').getAttribute('style');
+    assert.match(style, /width:\s*\d/, 'トリミングが一覧に反映される');
+    const colors = await c.evaluate(li => ({ title: getComputedStyle(li.querySelector('.card-title')).color, tag: getComputedStyle(li.querySelector('.tag')).backgroundColor }));
+    assert.notEqual(colors.title, 'rgb(13, 27, 61)', '店名はジャンルの色になる');
+    await page.screenshot({ path: `${out}/${name}-3c-after-crop.png` });
+  }
   await page.fill('#q', '道玄坂');
   assert.ok(await page.locator('.card').count() >= 2, '読み取った文章でも検索できる');
   await page.fill('#q', '');

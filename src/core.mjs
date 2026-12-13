@@ -51,6 +51,36 @@ export const GENRES = {
   ],
 };
 
+// ジャンルの色。bg＝タグの塗り、fg＝白地で読める文字色（店名に使う）、on＝塗りの上の文字色。
+// オレンジ・緑は使わない。どれもくすませず、はっきりした色にしている。
+export const PALETTE = {
+  red: { bg: '#e0364f', fg: '#c3223b', on: '#ffffff' },
+  maroon: { bg: '#9b2c3c', fg: '#8a2233', on: '#ffffff' },
+  gold: { bg: '#ecc800', fg: '#7a6800', on: '#1a1400' },
+  indigo: { bg: '#5b4bdb', fg: '#4535b8', on: '#ffffff' },
+  cyan: { bg: '#0a9db0', fg: '#0a7080', on: '#ffffff' },
+  pink: { bg: '#ec4899', fg: '#c42a7c', on: '#ffffff' },
+  magenta: { bg: '#c026d3', fg: '#9a1aab', on: '#ffffff' },
+  purple: { bg: '#8b3dff', fg: '#6a22de', on: '#ffffff' },
+  blue: { bg: '#2f6fe0', fg: '#1f55b8', on: '#ffffff' },
+  sky: { bg: '#0ea5e9', fg: '#0a6fa3', on: '#0b1f2e' },
+  slate: { bg: '#64748b', fg: '#475569', on: '#ffffff' },
+};
+
+export const GENRE_COLOR = {
+  'ラーメン': 'red', 'カフェ・喫茶': 'gold', '居酒屋・バー': 'indigo', '和食・寿司': 'cyan', '洋食・イタリアン': 'pink',
+  '焼肉・肉': 'magenta', '中華・アジア': 'purple', 'カレー': 'blue', 'うどん・そば': 'sky', 'パン・スイーツ': 'maroon',
+  '公園・自然': 'cyan', '神社・寺': 'maroon', '美術館・博物館': 'purple', '温泉・銭湯': 'pink', '絶景・展望': 'sky',
+  '城・史跡': 'indigo', '街歩き・買い物': 'gold', '遊び・体験': 'magenta',
+  'ホテル': 'blue', '旅館': 'maroon', '民泊・ゲストハウス': 'cyan', 'キャンプ・グランピング': 'gold',
+  '祭り・花火': 'red', '展示・アート': 'purple', '音楽・ライブ': 'magenta', 'マルシェ・市': 'gold', '季節の花・景色': 'pink',
+};
+
+// ジャンル名 → { bg, fg, on }。未入力・その他は灰青。
+export function genreColor(genre) {
+  return PALETTE[GENRE_COLOR[genre]] || PALETTE.slate;
+}
+
 // 新しく保存した場所に最初から入れておく地域。
 export const DEFAULT_PREF = '大阪府';
 
@@ -260,6 +290,7 @@ export function createPlace({ url, name = '', type = 'shop', memo = '', now = Da
     memo,
     text: '', // スクショや投稿文から読み取った文章（検索に使う）
     photo: '', // 一覧に出す小さな写真（data URL）
+    photoCrop: null, // 写真のトリミング { cx, cy, z, a }（中心の位置・拡大・縦横比）
     status: 'want',
     pinned: false,
     eventDate: '',
