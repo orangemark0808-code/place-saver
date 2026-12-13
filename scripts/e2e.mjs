@@ -118,6 +118,9 @@ for (const [name, viewport] of Object.entries(sizes)) {
     if (res.status !== 303) throw new Error('共有の受け取りに失敗');
   }, { base, bytes: photoBytes });
   await page.goto(`${base}?share=1`);
+  await page.waitForSelector('#sheet[open] .primary');
+  await page.screenshot({ path: `${out}/${name}-5a-cover-ask.png` });
+  await page.locator('#sheet .primary', { hasText: 'カバー画像にする' }).click();
   await page.waitForFunction(() => /読み取りました/.test(document.getElementById('toast').innerText));
   assert.equal(new URL(page.url()).search, '');
   assert.equal(await page.locator('.card').count(), 3);

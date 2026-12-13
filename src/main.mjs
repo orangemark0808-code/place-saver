@@ -428,6 +428,28 @@ function askAddToLast(lastPlace) {
   });
 }
 
+// 共有された画像を、カバー画像にするか、文字の読み取りだけに使うかを聞く。カバーにするなら true。
+function askCover(file) {
+  return new Promise(resolve => {
+    const dlg = $('sheet');
+    dlg.dataset.kind = 'choose';
+    let answer = false;
+    const pick = v => { answer = v; dlg.close(); };
+    const url = URL.createObjectURL(file);
+    const img = el('img', { class: 'plain', src: url, alt: '' });
+    dlg.replaceChildren(
+      el('div', { class: 'sheet-head' }, el('strong', {}, 'この画像は？')),
+      el('div', { class: 'sheet-body' },
+        el('div', { class: 'crop-frame choose-prev' }, img),
+        el('p', { class: 'sub' }, 'どちらの場合も、画像の中の文字は読み取ります。カバー画像は、あとから変えられます。'),
+        el('button', { type: 'button', class: 'primary', onClick: () => pick(true) }, 'カバー画像にする'),
+        el('button', { type: 'button', class: 'btn', onClick: () => pick(false) }, '文字の読み取りだけ（カバー画像にしない）')),
+    );
+    dlg.addEventListener('close', () => { URL.revokeObjectURL(url); resolve(answer); }, { once: true });
+    dlg.showModal();
+  });
+}
+
 async function handleShared(shared) {
   const now = Date.now();
   const last = store.getSetting('lastShare', null);
@@ -451,7 +473,7 @@ async function handleShared(shared) {
     }
   }
   applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
-  if (shared.files.length && !place.photo) {
+  if (shared.files.length && !place.photo && await askCover(shared.files[0])) {
     try { Object.assign(place, await makePhoto(shared.files[0])); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
   }
   persist(place);
