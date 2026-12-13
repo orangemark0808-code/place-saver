@@ -2,13 +2,19 @@ import {
   TYPES, GENRES, STATUSES, PREFECTURES,
   parseShareParams, extractUrl, urlKey, sourceLabel, detectFromText, mapsUrl,
   createPlace, displayName, filterPlaces, isOrganized, usedPrefectures,
-  recentValues, usedCities, eventState, typeInfo, normalizeCity,
+  recentValues, usedCities, eventState, typeInfo, normalizeCity, DEFAULT_PREF, cleanOcrText,
 } from './core.mjs';
 import { createLocalStore } from './store.mjs';
+import { createOcr, recognizeAll } from './ocr.mjs';
+import { takeSharedInbox } from './share.mjs';
 
 const store = createLocalStore();
 const $ = id => document.getElementById(id);
-const filters = { type: '', pref: '', genre: '', status: '', q: '', unorganized: false };
+const filters = { type: '', pref: '', genre: '', status: '', q: '', unorganized: false, pinned: false };
+const defaultPref = () => store.getSetting('defaultPref', DEFAULT_PREF);
+const RECENT_MS = 10 * 60 * 1000; // 続けて共有したものを同じ場所にまとめる時間
+let ocrEngine = null;
+const getOcr = () => globalThis.__placeSaverOcr || (ocrEngine ??= createOcr());
 let places = store.load();
 
 // ---- 小さな部品 -------------------------------------------------
@@ -29,13 +35,13 @@ function el(tag, props = {}, ...children) {
 }
 
 let toastTimer;
-function toast(message, action) {
+function toast(message, action, { sticky = false } = {}) {
   const t = $('toast');
   t.replaceChildren(el('span', {}, message));
   if (action) t.append(el('button', { type: 'button', onClick: () => { t.hidden = true; action.run(); } }, action.label));
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3500);
+  if (!sticky) toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3500);
 }
 
 function reload() { places = store.load(); }
@@ -73,6 +79,12 @@ function renderFilters() {
   inbox.hidden = pending === 0;
   inbox.textContent = filters.unorganized ? '✓ 未整理だけを表示中（もどす）' : `未整理 ${pending}件（地域かジャンルが未入力）`;
   inbox.setAttribute('aria-pressed', String(filters.unorganized));
+  const pins = places.filter(p => p.pinned).length;
+  const pinBtn = $('pinFilter');
+  pinBtn.hidden = pins === 0 && !filters.pinned;
+  pinBtn.textContent = `📌 ${pins}`;
+  pinBtn.setAttribute('aria-pressed', String(filters.pinned));
+  pinBtn.setAttribute('aria-label', filters.pinned ? 'ピン留めだけの表示をやめる' : `ピン留めだけを表示（${pins}件）`);
 }
 
 function card(place) {
@@ -80,7 +92,12 @@ function card(place) {
   const map = mapsUrl(place);
   const area = [place.pref, normalizeCity(place.city)].filter(Boolean).join(' ');
   const ev = eventState(place);
-  return el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') },
+  return el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') + (place.pinned ? ' pinned' : '') },
+    el('button', {
+      type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
+      'aria-label': place.pinned ? 'ピン留めを外す' : 'ピン留めする',
+      onClick: () => { place.pinned = !place.pinned; persist(place); render(); },
+    }, '📌'),
     el('button', { type: 'button', class: 'card-main', onClick: () => openSheet(place.id) },
       el('span', { class: 'card-title' }, t.icon + ' ' + displayName(place)),
       el('span', { class: 'card-meta' },
@@ -139,7 +156,7 @@ function openSheet(id) {
   const existing = id ? places.find(p => p.id === id) : null;
   const draft = existing
     ? { ...existing }
-    : createPlace({ url: '', type: store.getSetting('lastType', 'shop') });
+    : createPlace({ url: '', type: store.getSetting('lastType', 'shop'), pref: defaultPref() });
   const isNew = !existing;
   const dlg = $('sheet');
 
@@ -190,10 +207,12 @@ function openSheet(id) {
   const statusChips = chipGroup(STATUSES.map(s => [s.id, s.label]), draft.status, v => { draft.status = v || 'want'; statusChips.redraw(draft.status); }, { allowClear: false });
   const memo = el('textarea', { rows: 3, placeholder: '一言メモ（誰と行く、予算、定休日など）', onInput: e => { draft.memo = e.target.value; } }, draft.memo);
 
-  const caption = el('textarea', { rows: 3, placeholder: '投稿文・コメントの住所の部分などを貼り付け' });
-  const detectBtn = el('button', { type: 'button', class: 'btn', onClick: () => {
+  const caption = el('textarea', { rows: 4, placeholder: '読み取った文章や、貼り付けた投稿文・コメントがここに入ります', onInput: e => { draft.text = e.target.value; } }, draft.text);
+  const ocrStatus = el('p', { class: 'sub', role: 'status', hidden: true });
+  const runDetect = () => {
     const r = detectFromText(caption.value);
     const got = [];
+    if (r.name && !draft.name.trim()) { draft.name = r.name; nameInput.value = r.name; got.push('名前'); }
     if (r.type) { draft.type = r.type; typeChips.redraw(r.type); dateField.hidden = r.type !== 'event'; got.push('種類'); }
     if (r.genre) { draft.genre = r.genre; got.push('ジャンル'); }
     if (r.type || r.genre) drawGenres();
@@ -202,7 +221,26 @@ function openSheet(id) {
     if (r.address) { draft.address = r.address; addressInput.value = r.address; got.push('住所'); }
     citiesFill(); refreshMap();
     toast(got.length ? `${got.join('・')}を入れました。違うところは直してください。` : '見つかりませんでした。下の欄から選んでください。');
-  } }, '文章から自動で入れる');
+  };
+  const detectBtn = el('button', { type: 'button', class: 'btn', onClick: runDetect }, '文章から自動で入れる');
+  const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onChange: async e => {
+    const files = [...e.target.files].slice(0, 5);
+    e.target.value = '';
+    if (!files.length) return;
+    ocrStatus.hidden = false;
+    try {
+      const raw = await recognizeAll(getOcr(), files, p => { ocrStatus.textContent = ocrProgressText(p); });
+      const text = cleanOcrText(raw);
+      caption.value = [caption.value.trim(), text].filter(Boolean).join('\n\n');
+      draft.text = caption.value;
+      ocrStatus.textContent = text ? '読み取りました。' : '文字が見つかりませんでした。';
+      if (text) runDetect();
+    } catch (err) {
+      ocrStatus.textContent = err.message || '読み取れませんでした。';
+    }
+  } });
+  const ocrBtn = el('button', { type: 'button', class: 'btn', onClick: () => fileInput.click() }, '📷 スクショから読み取る');
+  const pinChip = chipGroup([['1', '📌 ピン留め']], draft.pinned ? '1' : '', v => { draft.pinned = v === '1'; });
 
   const save = () => {
     draft.name = draft.name.trim();
@@ -237,10 +275,12 @@ function openSheet(id) {
         recentPrefs.childElementCount ? el('div', { class: 'sub' }, '最近使った地域') : null, recentPrefs,
         prefSelect, cityInput, cityList),
       field('住所', addressInput), mapLink,
-      el('details', { class: 'detect', open: false },
-        el('summary', {}, '投稿文・コメントを貼って、自動で入れる'),
-        caption, detectBtn),
-      el('div', { class: 'field' }, el('span', { class: 'label' }, '状態'), statusChips),
+      el('details', { class: 'detect', open: isNew || Boolean(draft.text) },
+        el('summary', {}, 'スクショ・投稿文から、自動で入れる'),
+        el('p', { class: 'sub' }, '住所の写ったスクショを選ぶか、投稿文・コメントを貼り付けてください。'),
+        el('div', { class: 'row2' }, ocrBtn, detectBtn), fileInput, ocrStatus,
+        caption),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, '状態'), statusChips, pinChip),
       dateField,
       field('メモ', memo),
     ),
@@ -253,22 +293,95 @@ function openSheet(id) {
 }
 
 // ---- 共有メニューから届いたとき --------------------------------------
-function takeShare() {
-  const shared = parseShareParams(location.search);
-  if (!shared) return null;
-  history.replaceState(null, '', location.pathname);
-  const dup = places.find(p => p.url && urlKey(p.url) === urlKey(shared.url));
-  if (dup) { toast('この投稿はもう保存されています。', { label: '開く', run: () => openSheet(dup.id) }); return dup.id; }
-  const place = createPlace({ url: shared.url, type: store.getSetting('lastType', 'shop') });
-  const r = detectFromText(`${shared.title}\n${shared.text}`);
-  if (r.type) place.type = r.type;
-  if (r.genre) place.genre = r.genre;
-  if (r.pref) place.pref = r.pref;
-  if (r.city) place.city = r.city;
-  if (r.address) place.address = r.address;
+function ocrProgressText({ stage, progress, index, total }) {
+  const n = total > 1 ? `（${index + 1}/${total}枚目）` : '';
+  return stage === 'read'
+    ? `文字を読み取っています${n} ${Math.round((progress || 0) * 100)}%`
+    : `準備しています${n}（初回は部品の読み込みに時間がかかります）…`;
+}
+
+// 読み取った・貼られた文章から分かったことを、まだ空の項目に入れる。標準の地域のままなら、見つかった地域に直す。
+function applyDetected(place, r) {
+  const got = [];
+  if (r.name && !place.name) { place.name = r.name; got.push('名前'); }
+  if (r.genre && !place.genre) { place.genre = r.genre; place.type = r.type; got.push('ジャンル'); }
+  if (r.pref && (!place.pref || place.pref === defaultPref())) {
+    if (place.pref !== r.pref) got.push('地域');
+    place.pref = r.pref;
+  }
+  if (r.pref && place.pref === r.pref && r.city && !place.city) place.city = r.city;
+  if (r.address && !place.address) { place.address = r.address; got.push('住所'); }
+  return got;
+}
+
+async function readScreenshots(place, files, dropped) {
+  const open = { label: '確認する', run: () => openSheet(place.id) };
+  toast('スクショの文字を読み取っています…', null, { sticky: true });
+  let text;
+  try {
+    text = cleanOcrText(await recognizeAll(getOcr(), files, p => toast(ocrProgressText(p), null, { sticky: true })));
+  } catch (err) {
+    toast(`${err.message || '読み取れませんでした。'}（場所は保存済みです）`, { label: '開く', run: open.run });
+    return;
+  }
+  const fresh = places.find(p => p.id === place.id) || place;
+  const got = text ? applyDetected(fresh, detectFromText(text)) : [];
+  if (text) fresh.text = [fresh.text, text].filter(Boolean).join('\n\n').slice(0, 3000);
+  persist(fresh);
+  render();
+  const extra = dropped > 0 ? `（画像は5枚まで。${dropped}枚は読んでいません）` : '';
+  toast(!text ? `文字が見つかりませんでした。${extra}`
+    : got.length ? `スクショから${got.join('・')}を読み取りました。${extra}`
+    : `文字は読み取れましたが、地域やジャンルは分かりませんでした。${extra}`, open);
+}
+
+async function handleShared(shared) {
+  const now = Date.now();
+  const last = store.getSetting('lastShare', null);
+  const lastPlace = last && now - last.at < RECENT_MS ? places.find(p => p.id === last.id) : null;
+  const lastType = store.getSetting('lastType', 'shop');
+  let place;
+  let created = false;
+  let duplicate = false;
+  if (shared.url) {
+    const dup = places.find(p => p.url && urlKey(p.url) === urlKey(shared.url));
+    if (dup) { place = dup; duplicate = true; }
+    else if (lastPlace && !lastPlace.url) { place = lastPlace; place.url = shared.url; } // 先に届いたスクショにURLをつなぐ
+    else { place = createPlace({ url: shared.url, type: lastType, pref: defaultPref() }); created = true; }
+  } else if (lastPlace) {
+    place = lastPlace; // URLのあとにスクショだけ届いたときは、同じ場所に足す
+  } else {
+    place = createPlace({ url: '', type: lastType, pref: defaultPref() });
+    created = true;
+  }
+  applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
   persist(place);
-  toast('保存しました（未整理）。', { label: '今すぐ整理する', run: () => openSheet(place.id) });
-  return place.id;
+  store.setSetting('lastShare', { id: place.id, at: now });
+  render();
+  if (shared.files.length) { await readScreenshots(place, shared.files, shared.dropped); return; }
+  if (duplicate) toast('この投稿はもう保存されています。', { label: '開く', run: () => openSheet(place.id) });
+  else toast(created ? '保存しました（未整理）。' : '追加しました。', { label: '今すぐ整理する', run: () => openSheet(place.id) });
+}
+
+async function takeShare() {
+  const params = new URLSearchParams(location.search);
+  let shared = null;
+  if (params.has('share')) {
+    // 共有メニュー経由（service worker が一時置き場に入れたもの）
+    try { shared = await takeSharedInbox(caches, new URL('./', location.href).href); } catch { shared = null; }
+    history.replaceState(null, '', location.pathname);
+    if (!shared || (!shared.url && !shared.files.length)) {
+      toast('共有された内容にURLもスクショも見つかりませんでした。');
+      return;
+    }
+  } else {
+    // URL付きで直接開かれたとき（?url= / ?text=）
+    const direct = parseShareParams(location.search);
+    if (!direct) return;
+    history.replaceState(null, '', location.pathname);
+    shared = { ...direct, files: [], dropped: 0 };
+  }
+  await handleShared(shared);
 }
 
 // ---- バックアップ ----------------------------------------------
@@ -295,6 +408,7 @@ function openBackup() {
 // ---- 起動 -------------------------------------------------------
 $('addBtn').addEventListener('click', () => openSheet(null));
 $('backupBtn').addEventListener('click', openBackup);
+$('pinFilter').addEventListener('click', () => { filters.pinned = !filters.pinned; render(); });
 $('inbox').addEventListener('click', () => { filters.unorganized = !filters.unorganized; render(); });
 $('q').addEventListener('input', e => { filters.q = e.target.value; renderList(); });
 $('fPref').addEventListener('change', e => { filters.pref = e.target.value; renderList(); });
@@ -302,6 +416,6 @@ $('fGenre').addEventListener('change', e => { filters.genre = e.target.value; re
 $('fStatus').addEventListener('change', e => { filters.status = e.target.value; renderList(); });
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 
-takeShare();
 render();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+takeShare();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {});

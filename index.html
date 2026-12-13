@@ -8,7 +8,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=1">
+  <link rel="stylesheet" href="./styles.css?v=2">
 </head>
 <body>
   <header class="top">
@@ -25,7 +25,10 @@
       <select id="fGenre" aria-label="ジャンル"></select>
       <select id="fStatus" aria-label="状態"></select>
     </div>
-    <button id="inbox" class="inbox" type="button" hidden></button>
+    <div class="toggles">
+      <button id="pinFilter" class="pinfilter" type="button" hidden></button>
+      <button id="inbox" class="inbox" type="button" hidden></button>
+    </div>
   </section>
 
   <main>
@@ -42,6 +45,6 @@
   <dialog id="sheet" class="sheet"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./src/main.mjs?v=1"></script>
+  <script type="module" src="./src/main.mjs?v=2"></script>
 </body>
 </html>

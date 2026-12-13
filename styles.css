@@ -28,13 +28,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .filters input[type=search], .filters select, .sheet input, .sheet select, .sheet textarea { width: 100%; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 10px 12px; min-height: 44px; }
 .filter-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .filter-row select { padding: 10px 6px; font-size: .9rem; min-width: 0; }
+.toggles { display: flex; gap: 8px; }
+.toggles .inbox { flex: 1; }
+.pinfilter { flex: 0 0 auto; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 0 14px; min-height: 44px; }
+.pinfilter[aria-pressed="true"] { background: #fff3c4; border-color: #e0b400; }
 .inbox { border: 1px dashed var(--warn); background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 10px 12px; min-height: 44px; text-align: left; }
 .inbox[hidden] { display: none; }
 
 main { padding: 0 12px 24px; max-width: 760px; margin: 0 auto; }
 .count { margin: 4px 4px 8px; color: var(--sub); font-size: .85rem; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 8px; }
+.card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 8px; }
 .card.went { opacity: .78; }
 .card-main { text-align: left; background: none; border: 0; padding: 0; display: grid; gap: 6px; cursor: pointer; }
 .card-title { font-weight: 700; font-size: 1.05rem; overflow-wrap: anywhere; }
@@ -70,3 +74,9 @@ main { padding: 0 12px 24px; max-width: 760px; margin: 0 auto; }
 .toast[hidden] { display: none; }
 .toast button { background: #fff; color: #26302d; border: 0; border-radius: 8px; padding: 8px 12px; min-height: 40px; font-weight: 700; flex: 0 0 auto; }
 @media (min-width: 700px) { .sheet { margin: auto; border-radius: 18px; } }
+
+.card.pinned { border-color: #e0b400; background: #fffdf3; }
+.pin { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; border: 0; background: none; font-size: 1.2rem; opacity: .3; filter: grayscale(1); cursor: pointer; }
+.pin[aria-pressed="true"] { opacity: 1; filter: none; }
+.card-main { padding-right: 40px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

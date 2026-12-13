@@ -51,6 +51,9 @@ export const GENRES = {
   ],
 };
 
+// 新しく保存した場所に最初から入れておく地域。
+export const DEFAULT_PREF = '大阪府';
+
 export const STATUSES = [
   { id: 'want', label: '行きたい' },
   { id: 'went', label: '行った' },
@@ -143,10 +146,34 @@ export function normalizeCity(c) {
   return String(c || '').replace(/[\s　]+/g, '');
 }
 
+// 「店名：〇〇」「【〇〇】」「📍〇〇」のような書き方から名前を拾う（住所らしい行は除く）。
+function detectName(src) {
+  const clip = v => v.replace(/[\s　]+$/, '').slice(0, 40);
+  const labeled = src.match(/(?:店名|名称|スポット名|施設名|宿名)[ 　]*[:：][ 　]*([^\n]+)/);
+  if (labeled) return clip(labeled[1]);
+  const bracket = src.match(/【([^】\n]{2,30})】/);
+  if (bracket) return clip(bracket[1]);
+  const pin = src.match(/[📍📌][ 　]*([^\n]{2,40})/u);
+  if (pin && !/[0-9０-９]/.test(pin[1]) && !PREFECTURES.some(p => pin[1].includes(p))) return clip(pin[1]);
+  return null;
+}
+
+// 文字認識（OCR）の結果は、日本語の文字の間に空白が入りやすい。余計な空白と空行を整える。
+export function cleanOcrText(text) {
+  const cjk = '぀-ヿ一-鿿ー々０-９ー＠＃';
+  return String(text || '')
+    .replace(/\r/g, '')
+    .replace(new RegExp(`(?<=[${cjk}])[ \\t　]+(?=[${cjk}])`, 'g'), '')
+    .replace(/(?<=[0-9０-９])[ \t　]+(?=[0-9０-９\-－ー])|(?<=[\-－])[ \t　]+(?=[0-9０-９])/g, '')
+    .replace(/[ \t　]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 // 貼り付けた文章（投稿文・コメント・住所）から、種類・ジャンル・地域・住所の候補を出す。
 export function detectFromText(text) {
   const src = String(text || '');
-  const result = { type: null, genre: null, pref: null, city: null, address: null };
+  const result = { type: null, genre: null, pref: null, city: null, address: null, name: null };
   if (!src.trim()) return result;
 
   // 地域：まず「東京都渋谷区…」のような住所表記を探し、なければ地名の手がかりで当てる。
@@ -172,9 +199,9 @@ export function detectFromText(text) {
     const lineEnd = src.indexOf('\n', found.idx);
     const line = src.slice(found.idx, lineEnd < 0 ? undefined : lineEnd).trim();
     // 空白で区切られた最初のまとまり（「東京都渋谷区道玄坂1-2-3」）を住所とみなす。
-    const token = line.split(/[\s　]+/)[0];
+    const token = (line.match(/^[^\s　]+(?:[ 　]?[0-9０-９][0-9０-９\-－ー丁目番地号]*)*/) || [''])[0];
     if (/[0-9０-９一二三四五六七八九十]/.test(token) && /(市|区|町|村|郡)/.test(token)) {
-      result.address = token.slice(0, 70);
+      result.address = token.replace(/[ 　]/g, '').slice(0, 70);
     }
   } else {
     for (const [word, pref, city] of AREA_HINTS) {
@@ -185,6 +212,8 @@ export function detectFromText(text) {
       }
     }
   }
+
+  result.name = detectName(src);
 
   // ジャンル：手がかりの点数（言葉の長さの合計）が一番高いものを採る。同点なら判定しない。
   const lower = src.toLowerCase();
@@ -218,18 +247,20 @@ export function isOrganized(place) {
   return Boolean(place.pref && place.genre);
 }
 
-export function createPlace({ url, name = '', type = 'shop', memo = '', now = Date.now(), addedBy = '' }) {
+export function createPlace({ url, name = '', type = 'shop', memo = '', now = Date.now(), addedBy = '', pref = DEFAULT_PREF }) {
   return {
     id: 'p' + now.toString(36) + Math.random().toString(36).slice(2, 7),
     url,
     name,
     type,
     genre: '',
-    pref: '',
+    pref,
     city: '',
     address: '',
     memo,
+    text: '', // スクショや投稿文から読み取った文章（検索に使う）
     status: 'want',
+    pinned: false,
     eventDate: '',
     addedBy,
     createdAt: now,
@@ -242,7 +273,7 @@ export function displayName(place) {
   return `（名前未入力）${sourceLabel(place.url || '')}`;
 }
 
-// 絞り込み。filters: { type, pref, genre, status, q, unorganized }
+// 絞り込み。filters: { type, pref, genre, status, q, unorganized, pinned }。ピン留めは常に先頭。
 export function filterPlaces(places, f = {}) {
   const q = (f.q || '').trim().toLowerCase();
   return places
@@ -251,11 +282,12 @@ export function filterPlaces(places, f = {}) {
     .filter(p => !f.genre || p.genre === f.genre)
     .filter(p => !f.status || p.status === f.status)
     .filter(p => !f.unorganized || !isOrganized(p))
+    .filter(p => !f.pinned || p.pinned)
     .filter(p => {
       if (!q) return true;
-      return [p.name, p.pref, p.city, p.address, p.genre, p.memo, p.url].some(v => String(v || '').toLowerCase().includes(q));
+      return [p.name, p.pref, p.city, p.address, p.genre, p.memo, p.text, p.url].some(v => String(v || '').toLowerCase().includes(q));
     })
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.createdAt - a.createdAt);
 }
 
 // 絞り込み候補。実際に使われている地域だけを出す（件数付き、多い順）。

@@ -29,6 +29,9 @@ const errors = [];
 for (const [name, viewport] of Object.entries(sizes)) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    globalThis.__placeSaverOcr = { async recognize() { return '店 名 : 麺 屋 む さ し\n東 京 都 渋 谷 区 道 玄 坂 1 - 2 - 3\n人気のラーメン'; } };
+  });
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`); });
 
@@ -58,6 +61,10 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.waitForSelector('.card >> nth=1');
   assert.equal(await page.locator('.card').count(), 2);
   assert.match(await page.locator('#inbox').innerText(), /未整理 1件/);
+  const fresh = await page.locator('.card').first().innerText();
+  assert.match(fresh, /大阪府/, '地域が分からない共有は、標準の大阪府になる');
+  assert.doesNotMatch(fresh, /地域 未入力/);
+  assert.match(fresh, /ジャンル 未入力/);
   await page.screenshot({ path: `${out}/${name}-2-shared.png` });
 
   // 4) 「今すぐ整理する」→ 名前・地域・ジャンルを選んで保存
@@ -80,7 +87,7 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.locator('.card', { hasText: '渋谷' }).locator('.card-main').click();
   await page.locator('#sheet summary').click();
   await page.fill('#sheet .detect textarea', '東京都渋谷区道玄坂1-2-3');
-  await page.locator('#sheet .detect .btn').click();
+  await page.locator('#sheet .detect .btn', { hasText: '文章から' }).click();
   assert.equal(await page.locator('#sheet input[placeholder^="分かれば"]').inputValue(), '東京都渋谷区道玄坂1-2-3');
   await page.locator('#sheet .chip', { hasText: '行った' }).click();
   await page.locator('#sheet .primary').click();
@@ -99,9 +106,56 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.fill('#q', '');
   await page.screenshot({ path: `${out}/${name}-4-list.png` });
 
+  // 6b) スクショを共有メニューから共有（POST）→ 自動で文字を読み取って入れる
+  await page.evaluate(async base => {
+    const m = await import(base + 'src/share.mjs');
+    const form = new FormData();
+    form.set('url', 'https://www.instagram.com/p/SHOT333/?igsh=q');
+    form.append('image', new File([new Uint8Array([137, 80, 78, 71])], 's.png', { type: 'image/png' }));
+    const res = await m.handleShareRequest(new Request(base + 'share-target', { method: 'POST', body: form }), caches, base);
+    if (res.status !== 303) throw new Error('共有の受け取りに失敗');
+  }, base);
+  await page.goto(`${base}?share=1`);
+  await page.waitForFunction(() => /読み取りました/.test(document.getElementById('toast').innerText));
+  assert.equal(new URL(page.url()).search, '');
+  assert.equal(await page.locator('.card').count(), 3);
+  const shot = page.locator('.card', { hasText: '麺屋むさし' });
+  assert.match(await shot.innerText(), /東京都 渋谷区/);
+  assert.match(await shot.innerText(), /ラーメン/);
+  await page.screenshot({ path: `${out}/${name}-5-ocr-shared.png` });
+  // もう一度開いても二重にならない
+  await page.goto(`${base}?share=1`);
+  await page.waitForSelector('.card');
+  assert.equal(await page.locator('.card').count(), 3);
+
+  // 6c) 詳細画面で、スクショを選んで読み取る。読み取った文章は保存され、検索できる
+  await page.locator('.card', { hasText: '古民家カフェ' }).locator('.card-main').click();
+  await page.locator('#sheet summary').click();
+  await page.setInputFiles('#sheet input[type=file]', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) });
+  await page.waitForFunction(() => document.querySelector('#sheet .detect textarea').value.includes('道玄坂'));
+  assert.equal(await page.locator('#sheet input[placeholder^="分かれば"]').inputValue(), '東京都渋谷区道玄坂1-2-3');
+  await page.locator('#sheet .primary').click();
+  await page.waitForFunction(() => !document.getElementById('sheet').open);
+  await page.fill('#q', '道玄坂');
+  assert.ok(await page.locator('.card').count() >= 2, '読み取った文章でも検索できる');
+  await page.fill('#q', '');
+
+  // 6d) ピン留め：先頭に上がり、ピンだけの表示もできる
+  const last = page.locator('.card').last();
+  const lastTitle = await last.locator('.card-title').innerText();
+  await last.locator('.pin').click();
+  assert.equal(await page.locator('.card').first().locator('.card-title').innerText(), lastTitle);
+  assert.equal(await page.locator('.card').first().locator('.pin').getAttribute('aria-pressed'), 'true');
+  await page.locator('#pinFilter').click();
+  assert.equal(await page.locator('.card').count(), 1);
+  await page.screenshot({ path: `${out}/${name}-6-pinned.png` });
+  await page.locator('#pinFilter').click();
+  assert.equal(await page.locator('.card').count(), 3);
+
   // 7) 再読み込みしても残る / 横にはみ出さない
   await page.reload();
-  assert.equal(await page.locator('.card').count(), 2);
+  assert.equal(await page.locator('.card').count(), 3);
+  assert.equal(await page.locator('.card').first().locator('.pin').getAttribute('aria-pressed'), 'true', 'ピン留めは残る');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   assert.equal(overflow, false, `${name}: 横にはみ出している`);
   await ctx.close();

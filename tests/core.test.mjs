@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   extractUrl, urlKey, parseShareParams, detectFromText, mapsUrl, createPlace,
   filterPlaces, isOrganized, usedPrefectures, recentValues, eventState, displayName, GENRES, TYPES,
+  DEFAULT_PREF, cleanOcrText,
 } from '../src/core.mjs';
 
 test('URLを取り出し、追跡用パラメータを消す', () => {
@@ -69,7 +70,7 @@ test('Googleマップのリンクは住所優先、なければ名前と地域',
 });
 
 test('絞り込み・未整理・新しい順', () => {
-  const mk = (o, t) => ({ ...createPlace({ url: 'https://x/' + t, now: t }), ...o });
+  const mk = (o, t) => ({ ...createPlace({ url: 'https://x/' + t, now: t, pref: '' }), ...o });
   const list = [
     mk({ name: 'A', type: 'shop', pref: '東京都', genre: 'ラーメン' }, 1),
     mk({ name: 'B', type: 'spot', pref: '京都府', genre: '神社・寺', status: 'went' }, 2),
@@ -99,4 +100,43 @@ test('名前がなければ共有元を表示。種類とジャンルの定義�
     assert.ok(GENRES[t.id].length > 0);
     assert.ok(GENRES[t.id].at(-1).id.startsWith('その他'));
   }
+});
+
+test('新しい場所の地域は大阪府が標準。指定すれば変えられる', () => {
+  assert.equal(DEFAULT_PREF, '大阪府');
+  assert.equal(createPlace({ url: 'https://x/1' }).pref, '大阪府');
+  assert.equal(createPlace({ url: 'https://x/1', pref: '東京都' }).pref, '東京都');
+  // 標準の地域が入っていても、ジャンルが空なら未整理のまま
+  assert.equal(isOrganized(createPlace({ url: 'https://x/1' })), false);
+});
+
+test('ピン留めは常に先頭。ピンだけの絞り込みもできる', () => {
+  const mk = (name, t, pinned) => ({ ...createPlace({ url: 'https://x/' + t, now: t }), name, pinned });
+  const list = [mk('古い', 1, true), mk('新しい', 3, false), mk('中', 2, false)];
+  assert.deepEqual(filterPlaces(list, {}).map(p => p.name), ['古い', '新しい', '中']);
+  assert.deepEqual(filterPlaces(list, { pinned: true }).map(p => p.name), ['古い']);
+  assert.equal(createPlace({ url: 'x' }).pinned, false);
+});
+
+test('読み取った文章（text）も検索の対象', () => {
+  const p = { ...createPlace({ url: 'https://x/1' }), text: '営業時間 11:00-22:00 定休日 火曜' };
+  assert.equal(filterPlaces([p], { q: '定休日' }).length, 1);
+});
+
+test('文字認識の結果から余計な空白を取る', () => {
+  assert.equal(cleanOcrText('東 京 都 渋 谷 区 道 玄 坂 1 - 2 - 3'), '東京都渋谷区道玄坂 1-2-3');
+  assert.equal(cleanOcrText('店 名 : 麺 屋\n\n\n\nline  \n'), '店名 : 麺屋\n\nline');
+  assert.equal(cleanOcrText(''), '');
+  assert.equal(cleanOcrText(null), '');
+});
+
+test('スクショ由来の文章から名前・住所・地域を判定', () => {
+  const text = cleanOcrText('店 名 : 麺 屋 む さ し\n東 京 都 渋 谷 区 道 玄 坂 1 - 2 - 3\n人気のラーメン');
+  const r = detectFromText(text);
+  assert.equal(r.name, '麺屋むさし');
+  assert.equal(r.pref, '東京都');
+  assert.equal(r.address, '東京都渋谷区道玄坂1-2-3');
+  assert.equal(r.genre, 'ラーメン');
+  assert.equal(detectFromText('【ひだまり食堂】おすすめ').name, 'ひだまり食堂');
+  assert.equal(detectFromText('📍東京都渋谷区道玄坂1-2-3').name, null);
 });
