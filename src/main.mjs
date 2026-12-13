@@ -271,25 +271,7 @@ function openSheet(id) {
     if (r.address) { draft.address = r.address; addressInput.value = r.address; got.push('住所'); }
     citiesFill(); refreshMap();
     toast(got.length ? `${got.join('・')}を入れました。違うところは直してください。` : '見つかりませんでした。下の欄から選んでください。');
-    return got;
   };
-  const pasteDetectBtn = el('button', { type: 'button', class: 'btn strong', onClick: async () => {
-    let text = '';
-    try { text = (await navigator.clipboard.readText()).trim(); } catch { toast('貼り付けできませんでした。下の欄を長押しして貼り付け、「文章から自動で入れる」を押してください。'); return; }
-    if (!text) { toast('コピーされた文章がありません。投稿文を長押ししてコピーしてから、押してください。'); return; }
-    const url = extractUrl(text);
-    if (url && !draft.url) { draft.url = url; urlInput.value = url; }
-    caption.value = [caption.value.trim(), text].filter(Boolean).join('\n\n');
-    draft.text = caption.value;
-    const got = runDetect();
-    pasteInfo.replaceChildren(el('span', {}, got.length ? `${got.join('・')}を入れました。違うところは直してください。` : '文章は貼り付けました。見つからなかった項目は、下の欄から選んでください。'));
-    if (!draft.photo) {
-      pasteInfo.append(el('span', {}, ' カバー画像にしたいときは、動画を止めて撮ったスクショなどを選べます。'),
-        el('button', { type: 'button', class: 'btn', onClick: () => photoInput.click() }, 'カバー画像を選ぶ'));
-    }
-    pasteInfo.hidden = false;
-  } }, 'コピーした投稿文を貼り付けて自動入力');
-  const pasteInfo = el('div', { class: 'note paste-info', role: 'status', hidden: true });
   const detectBtn = el('button', { type: 'button', class: 'btn', onClick: runDetect }, '文章から自動で入れる');
   const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onChange: async e => {
     const files = [...e.target.files].slice(0, 5);
@@ -347,7 +329,6 @@ function openSheet(id) {
       el('strong', {}, isNew ? '場所を追加' : '場所の詳細'),
       el('button', { type: 'button', class: 'btn', onClick: () => dlg.close() }, '閉じる')),
     el('div', { class: 'sheet-body' },
-      pasteDetectBtn, pasteInfo,
       field('投稿のURL（なくても可）', el('div', { class: 'row' }, urlInput, pasteBtn)),
       draft.url && !isNew && el('a', { class: 'btn', href: draft.url, target: '_blank', rel: 'noopener' }, sourceLabel(draft.url) + 'で投稿を見る'),
       el('div', { class: 'field' }, el('span', { class: 'label' }, '写真'),
