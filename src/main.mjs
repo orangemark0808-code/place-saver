@@ -205,6 +205,7 @@ function openSheet(id) {
   const draft = existing
     ? { ...existing, pinned: isPinned(existing) }
     : newPlace({ url: '', type: store.getSetting('lastType', 'shop') });
+  if (!GENRES[draft.type]) draft.type = 'shop'; // 種類が入っていない古いデータ
   const isNew = !existing;
   const dlg = $('sheet');
   dlg.dataset.kind = 'edit';

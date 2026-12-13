@@ -36,7 +36,7 @@ export function createCropEditor(onChange) {
   wrap.append(frame, hint, zoom);
 
   let state = null; // { photo, crop }
-  const update = () => { applyCrop(img, state.crop); zoom.value = String(state.crop.z); };
+  const update = () => { applyCrop(img, state.crop); zoom.value = String(state.crop?.z ?? 1); };
   let drag = null;
   frame.addEventListener('pointerdown', e => {
     if (!state?.crop) return;
