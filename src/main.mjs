@@ -402,28 +402,59 @@ async function readScreenshots(place, files, dropped) {
     : `文字は読み取れましたが、地域やジャンルは分かりませんでした。${extra}`, open);
 }
 
+const RECENT_MS = 10 * 60 * 1000; // 続けて共有したとき、前の場所に足すか聞く時間
+
+// 続けて共有されたとき：前の場所に足すか、新しい場所にするかを聞く。足すなら true。
+function askAddToLast(lastPlace) {
+  return new Promise(resolve => {
+    const dlg = $('sheet');
+    dlg.dataset.kind = 'choose';
+    let answer = false;
+    const pick = v => { answer = v; dlg.close(); };
+    dlg.replaceChildren(
+      el('div', { class: 'sheet-head' }, el('strong', {}, '続けて共有されました')),
+      el('div', { class: 'sheet-body' },
+        el('p', { class: 'sub' }, `さっき保存した「${displayName(lastPlace)}」の続きですか？ 同じお店のURL・カバー画像・お店情報の画像を、続けて共有したときは「足す」を選んでください。`),
+        el('button', { type: 'button', class: 'primary', onClick: () => pick(true) }, '前の場所に足す'),
+        el('button', { type: 'button', class: 'btn', onClick: () => pick(false) }, '新しい場所として保存')),
+    );
+    dlg.addEventListener('close', () => resolve(answer), { once: true });
+    dlg.showModal();
+  });
+}
+
 async function handleShared(shared) {
+  const now = Date.now();
+  const last = store.getSetting('lastShare', null);
+  const lastPlace = last && now - last.at < RECENT_MS ? places.find(p => p.id === last.id) : null;
   const lastType = store.getSetting('lastType', 'shop');
   let place;
   let created = false;
   let duplicate = false;
-  if (shared.url) {
-    const dup = places.find(p => p.url && urlKey(p.url) === urlKey(shared.url));
-    if (dup) { place = dup; duplicate = true; }
-    else { place = newPlace({ url: shared.url, type: lastType }); created = true; }
+  const dup = shared.url ? places.find(p => p.url && urlKey(p.url) === urlKey(shared.url)) : null;
+  if (dup) {
+    place = dup; duplicate = true;
   } else {
-    place = newPlace({ url: '', type: lastType });
-    created = true;
+    // 前の場所に足せるのは、URLが重ならないとき（別の投稿のURLどうしなら、聞かずに新しい場所）
+    const maybeSame = lastPlace && !(shared.url && lastPlace.url);
+    if (maybeSame && await askAddToLast(lastPlace)) {
+      place = lastPlace;
+      if (shared.url && !place.url) place.url = shared.url;
+    } else {
+      place = newPlace({ url: shared.url || '', type: lastType });
+      created = true;
+    }
   }
   applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
   if (shared.files.length && !place.photo) {
     try { Object.assign(place, await makePhoto(shared.files[0])); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
   }
   persist(place);
+  store.setSetting('lastShare', { id: place.id, at: now });
   render();
   if (shared.files.length) { await readScreenshots(place, shared.files, shared.dropped); return; }
   if (duplicate) toast('この投稿はもう保存されています。', { label: '開く', run: () => openSheet(place.id) });
-  else toast(created ? '保存しました（未整理）' : '追加しました');
+  else toast(created ? '保存しました（未整理）' : '前の場所に足しました');
 }
 
 async function takeShare() {
