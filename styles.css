@@ -25,6 +25,8 @@ h1, h2, h3 { color: var(--heading); }
 .site-label { font: 500 .68rem/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent-strong); }
 .primary { background: var(--accent-strong); color: #fff; border: 1px solid var(--accent-strong); border-radius: 8px; padding: 10px 18px; min-height: 44px; font-weight: 700; }
 .primary:hover { background: var(--accent-hover); }
+.top-actions { display: flex; align-items: center; gap: 8px; }
+.btn.small { min-height: 40px; padding: 8px 14px; font-size: .86rem; }
 .top .primary { min-height: 40px; padding: 8px 20px; font-size: .9rem; }
 .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 8px 14px; min-height: 44px; text-decoration: none; color: var(--text); font-weight: 600; }
 .btn:hover { border-color: var(--accent); color: var(--accent-strong); }

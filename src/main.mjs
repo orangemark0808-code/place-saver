@@ -176,7 +176,6 @@ function render() {
     info.textContent = `共有中：${store.group?.name || '…'}${n ? `（${n}人）` : ''}`;
   } else info.textContent = gid ? 'ログインすると共有リストに切り替わります（いまはこの端末のリスト）' : 'この端末に保存中';
   if (store.kind === 'view') return;
-  $('shareBtn').textContent = store.kind === 'cloud' ? '共有の設定' : gid ? 'ログインして共有へ' : '友達と共有';
 }
 
 // ---- 詳細・編集 -------------------------------------------------
