@@ -26,7 +26,6 @@ function newPlace(opts) {
   const u = store.kind === 'cloud' ? session.user : null;
   return createPlace({ pref: defaultPref(), addedBy: u?.uid || '', addedByName: u ? myName() : '', ...opts });
 }
-const RECENT_MS = 10 * 60 * 1000; // 続けて共有したものを同じ場所にまとめる時間
 let ocrEngine = null;
 const getOcr = () => globalThis.__placeSaverOcr || (ocrEngine ??= createOcr());
 let places = store.load();
@@ -404,9 +403,6 @@ async function readScreenshots(place, files, dropped) {
 }
 
 async function handleShared(shared) {
-  const now = Date.now();
-  const last = store.getSetting('lastShare', null);
-  const lastPlace = last && now - last.at < RECENT_MS ? places.find(p => p.id === last.id) : null;
   const lastType = store.getSetting('lastType', 'shop');
   let place;
   let created = false;
@@ -414,10 +410,7 @@ async function handleShared(shared) {
   if (shared.url) {
     const dup = places.find(p => p.url && urlKey(p.url) === urlKey(shared.url));
     if (dup) { place = dup; duplicate = true; }
-    else if (lastPlace && !lastPlace.url) { place = lastPlace; place.url = shared.url; } // 先に届いたスクショにURLをつなぐ
     else { place = newPlace({ url: shared.url, type: lastType }); created = true; }
-  } else if (lastPlace) {
-    place = lastPlace; // URLのあとにスクショだけ届いたときは、同じ場所に足す
   } else {
     place = newPlace({ url: '', type: lastType });
     created = true;
@@ -427,7 +420,6 @@ async function handleShared(shared) {
     try { Object.assign(place, await makePhoto(shared.files[0])); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
   }
   persist(place);
-  store.setSetting('lastShare', { id: place.id, at: now });
   render();
   if (shared.files.length) { await readScreenshots(place, shared.files, shared.dropped); return; }
   if (duplicate) toast('この投稿はもう保存されています。', { label: '開く', run: () => openSheet(place.id) });
