@@ -9,6 +9,7 @@ import { createCloudStore, placesToMigrate, isPinnedBy, withPinned } from './clo
 import { createOcr, recognizeAll } from './ocr.mjs';
 import { takeSharedInbox } from './share.mjs';
 import { VERSION, BUILD_DATE } from './version.mjs';
+import { makeThumbnail } from './image.mjs';
 
 const localStore = createLocalStore(); // この端末の保存先（端末ごとの設定もここ）
 let store = localStore;               // いま使っている保存先（共有リストに入ると cloud になる）
@@ -57,7 +58,17 @@ function toast(message, action, { sticky = false } = {}) {
 }
 
 function reload() { places = store.load(); }
-function persist(place) { place.updatedAt = Date.now(); store.save(place); reload(); }
+function persist(place) {
+  place.updatedAt = Date.now();
+  try { store.save(place); } catch (e) {
+    // この端末の保存容量がいっぱいのとき：写真だけを外して保存し直す。
+    if (!place.photo) throw e;
+    place.photo = '';
+    store.save(place);
+    toast('この端末の保存容量がいっぱいで、写真は保存できませんでした。バックアップを取って、不要な写真を整理してください。');
+  }
+  reload();
+}
 
 // ---- 一覧 -------------------------------------------------------
 function renderTabs() {
@@ -69,7 +80,7 @@ function renderTabs() {
     return el('button', {
       type: 'button', class: 'tab', 'aria-pressed': String(filters.type === t.id),
       onClick: () => { filters.type = t.id; filters.genre = ''; render(); },
-    }, t.icon ? t.icon + ' ' : '', t.label, el('span', { class: 'n' }, n));
+    }, t.label, el('span', { class: 'n' }, n));
   }));
 }
 
@@ -89,12 +100,12 @@ function renderFilters() {
   const pending = places.filter(p => !isOrganized(p)).length;
   const inbox = $('inbox');
   inbox.hidden = pending === 0;
-  inbox.textContent = filters.unorganized ? '✓ 未整理だけを表示中（もどす）' : `未整理 ${pending}件（地域かジャンルが未入力）`;
+  inbox.textContent = filters.unorganized ? '未整理だけを表示中（押すと全部に戻ります）' : `未整理 ${pending}件（地域かジャンルが未入力）`;
   inbox.setAttribute('aria-pressed', String(filters.unorganized));
   const pins = places.filter(isPinned).length;
   const pinBtn = $('pinFilter');
   pinBtn.hidden = pins === 0 && !filters.pinned;
-  pinBtn.textContent = `📌 ${pins}`;
+  pinBtn.textContent = `ピン ${pins}`;
   pinBtn.setAttribute('aria-pressed', String(filters.pinned));
   pinBtn.setAttribute('aria-label', filters.pinned ? 'ピン留めだけの表示をやめる' : `ピン留めだけを表示（${pins}件）`);
 }
@@ -104,7 +115,30 @@ function card(place) {
   const map = mapsUrl(place);
   const area = [place.pref, normalizeCity(place.city)].filter(Boolean).join(' ');
   const ev = eventState(place);
+  const thumb = place.photo
+    ? el('img', { class: 'thumb', src: place.photo, alt: '', loading: 'lazy' })
+    : el('span', { class: 'thumb ph', 'aria-hidden': 'true' }, t.mark);
   return el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') + (place.pinned ? ' pinned' : '') },
+    el('button', { type: 'button', class: 'card-main', onClick: () => openSheet(place.id) },
+      thumb,
+      el('span', { class: 'card-body' },
+        el('span', { class: 'card-title' }, displayName(place)),
+        el('span', { class: 'card-meta' },
+          el('span', {}, [area, place.genre].filter(Boolean).join(' · ') || null),
+          !place.pref && el('span', { class: 'todo' }, '地域未入力'),
+          !place.genre && el('span', { class: 'todo' }, 'ジャンル未入力'),
+          place.status === 'went' && el('span', { class: 'done' }, '行った'),
+          ev === 'past' && el('span', { class: 'done' }, '終了'),
+          place.type === 'event' && place.eventDate && el('span', {}, place.eventDate),
+        ),
+        place.memo && el('span', { class: 'card-memo' }, place.memo),
+        store.kind === 'cloud' && place.addedByName && el('span', { class: 'card-by' }, `${place.addedByName}さんが追加`),
+      ),
+    ),
+    el('span', { class: 'card-actions' },
+      map && el('a', { class: 'act', href: map, target: '_blank', rel: 'noopener' }, '地図'),
+      place.url && el('a', { class: 'act', href: place.url, target: '_blank', rel: 'noopener' }, sourceLabel(place.url)),
+    ),
     el('button', {
       type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
       'aria-label': place.pinned ? 'ピン留めを外す' : 'ピン留めする',
@@ -112,23 +146,7 @@ function card(place) {
         const original = places.find(p => p.id === place.id);
         if (original) { persist(withPinned(original, pinUid(), !place.pinned)); render(); }
       },
-    }, '📌'),
-    el('button', { type: 'button', class: 'card-main', onClick: () => openSheet(place.id) },
-      el('span', { class: 'card-title' }, t.icon + ' ' + displayName(place)),
-      el('span', { class: 'card-meta' },
-        area ? el('span', { class: 'tag area' }, area) : el('span', { class: 'tag todo' }, '地域 未入力'),
-        place.genre ? el('span', { class: 'tag' }, place.genre) : el('span', { class: 'tag todo' }, 'ジャンル 未入力'),
-        place.status === 'went' && el('span', { class: 'tag done' }, '行った'),
-        ev === 'past' && el('span', { class: 'tag past' }, '終了'),
-        place.type === 'event' && place.eventDate && el('span', { class: 'tag' }, place.eventDate),
-      ),
-      place.memo && el('span', { class: 'card-memo' }, place.memo),
-      store.kind === 'cloud' && place.addedByName && el('span', { class: 'card-memo' }, `${place.addedByName}さんが追加`),
-    ),
-    el('span', { class: 'card-actions' },
-      map && el('a', { class: 'btn small', href: map, target: '_blank', rel: 'noopener' }, '地図'),
-      place.url && el('a', { class: 'btn small', href: place.url, target: '_blank', rel: 'noopener' }, sourceLabel(place.url)),
-    ),
+    }, place.pinned ? 'ピン済' : 'ピン'),
   );
 }
 
@@ -140,7 +158,7 @@ function renderList() {
   empty.hidden = shown.length > 0;
   empty.textContent = places.length
     ? '条件に合う場所がありません。絞り込みを変えてみてください。'
-    : 'まだ何もありません。インスタの共有メニューから「Place Saver」を選ぶか、右上の「＋ 追加」でURLを貼り付けてください。';
+    : 'まだ何もありません。インスタの共有メニューから「Place Saver」を選ぶか、右上の「追加」でURLを貼り付けてください。';
 }
 
 function render() {
@@ -153,7 +171,7 @@ function render() {
     const n = store.group?.members?.length;
     info.textContent = `共有中：${store.group?.name || '…'}${n ? `（${n}人）` : ''}`;
   } else info.textContent = gid ? 'ログインすると共有リストに切り替わります（いまはこの端末のリスト）' : 'この端末に保存中';
-  $('shareBtn').textContent = store.kind === 'cloud' ? '👥 共有の設定' : gid ? '👥 ログインして共有へ' : '👥 友達と共有';
+  $('shareBtn').textContent = store.kind === 'cloud' ? '共有の設定' : gid ? 'ログインして共有へ' : '友達と共有';
 }
 
 // ---- 詳細・編集 -------------------------------------------------
@@ -218,7 +236,7 @@ function openSheet(id) {
   };
   const genreBox = el('div');
   const dateField = field('開催日（終わる日）', el('input', { type: 'date', value: draft.eventDate, onChange: e => { draft.eventDate = e.target.value; } }));
-  const typeChips = chipGroup(TYPES.map(t => [t.id, t.icon + ' ' + t.label]), draft.type, v => {
+  const typeChips = chipGroup(TYPES.map(t => [t.id, t.label]), draft.type, v => {
     draft.type = v;
     if (!GENRES[v].some(g => g.id === draft.genre)) draft.genre = '';
     drawGenres();
@@ -251,6 +269,7 @@ function openSheet(id) {
     e.target.value = '';
     if (!files.length) return;
     ocrStatus.hidden = false;
+    if (!draft.photo) { try { draft.photo = await makeThumbnail(files[0]); drawPhoto(); } catch { /* 写真にできなくても、読み取りは続ける */ } }
     try {
       const raw = await recognizeAll(getOcr(), files, p => { ocrStatus.textContent = ocrProgressText(p); });
       const text = cleanOcrText(raw);
@@ -262,8 +281,21 @@ function openSheet(id) {
       ocrStatus.textContent = err.message || '読み取れませんでした。';
     }
   } });
-  const ocrBtn = el('button', { type: 'button', class: 'btn', onClick: () => fileInput.click() }, '📷 スクショから読み取る');
-  const pinChip = chipGroup([['1', '📌 ピン留め']], draft.pinned ? '1' : '', v => { draft.pinned = v === '1'; });
+  const ocrBtn = el('button', { type: 'button', class: 'btn', onClick: () => fileInput.click() }, 'スクショから読み取る');
+  const photoImg = el('img', { class: 'photo-prev', alt: '' });
+  const drawPhoto = () => {
+    photoImg.hidden = !draft.photo;
+    if (draft.photo) photoImg.src = draft.photo; else photoImg.removeAttribute('src');
+    photoClear.hidden = !draft.photo;
+  };
+  const photoInput = el('input', { type: 'file', accept: 'image/*', hidden: true, onChange: async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try { draft.photo = await makeThumbnail(file); drawPhoto(); } catch { toast('写真を読み込めませんでした。'); }
+  } });
+  const photoClear = el('button', { type: 'button', class: 'btn', onClick: () => { draft.photo = ''; drawPhoto(); } }, '写真を外す');
+  const pinChip = chipGroup([['1', 'ピン留め']], draft.pinned ? '1' : '', v => { draft.pinned = v === '1'; });
 
   const save = () => {
     draft.name = draft.name.trim();
@@ -291,6 +323,10 @@ function openSheet(id) {
     el('div', { class: 'sheet-body' },
       field('投稿のURL（なくても可）', el('div', { class: 'row' }, urlInput, pasteBtn)),
       draft.url && !isNew && el('a', { class: 'btn', href: draft.url, target: '_blank', rel: 'noopener' }, sourceLabel(draft.url) + 'で投稿を見る'),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, '写真'),
+        photoImg,
+        el('div', { class: 'row2' }, el('button', { type: 'button', class: 'btn', onClick: () => photoInput.click() }, '写真を選ぶ'), photoClear),
+        photoInput),
       field('名前', nameInput),
       el('div', { class: 'field' }, el('span', { class: 'label' }, '種類'), typeChips),
       el('div', { class: 'field' }, el('span', { class: 'label' }, 'ジャンル'), genreBox),
@@ -312,6 +348,7 @@ function openSheet(id) {
       el('button', { type: 'button', class: 'primary', onClick: save }, '保存')),
   );
   refreshMap();
+  drawPhoto();
   dlg.showModal();
 }
 
@@ -378,6 +415,9 @@ async function handleShared(shared) {
     created = true;
   }
   applyDetected(place, detectFromText(`${shared.title}\n${shared.text}`));
+  if (shared.files.length && !place.photo) {
+    try { place.photo = await makeThumbnail(shared.files[0]); } catch { /* 写真にできなくても、保存と読み取りは続ける */ }
+  }
   persist(place);
   store.setSetting('lastShare', { id: place.id, at: now });
   render();

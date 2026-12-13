@@ -8,12 +8,12 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
   <header class="top">
-    <h1>行きたい場所</h1>
-    <button id="addBtn" class="primary" type="button">＋ 追加</button>
+    <h1><span class="brand">PLACE SAVER</span>行きたい場所</h1>
+    <button id="addBtn" class="primary" type="button">追加</button>
   </header>
 
   <nav id="typeTabs" class="tabs" aria-label="種類"></nav>
@@ -38,7 +38,7 @@
   </main>
 
   <footer class="foot">
-    <button id="shareBtn" class="link" type="button">👥 友達と共有</button>
+    <button id="shareBtn" class="link" type="button">友達と共有</button>
     <button id="backupBtn" class="link" type="button">バックアップ</button>
     <span id="storeInfo"></span>
     <button id="versionBtn" class="link" type="button" aria-label="バージョンと更新の確認"></button>
@@ -47,6 +47,6 @@
   <dialog id="sheet" class="sheet"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./src/main.mjs?v=3"></script>
+  <script type="module" src="./src/main.mjs?v=4"></script>
 </body>
 </html>

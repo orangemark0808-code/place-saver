@@ -2,10 +2,10 @@
 // ブラウザでもNodeのテストでも同じものが動く。
 
 export const TYPES = [
-  { id: 'shop', label: 'お店', icon: '🍴' },
-  { id: 'spot', label: '観光・スポット', icon: '📍' },
-  { id: 'stay', label: '宿', icon: '🛏️' },
-  { id: 'event', label: 'イベント', icon: '🎪' },
+  { id: 'shop', label: 'お店', mark: '店' },
+  { id: 'spot', label: '観光・スポット', mark: '観' },
+  { id: 'stay', label: '宿', mark: '宿' },
+  { id: 'event', label: 'イベント', mark: '催' },
 ];
 
 // ジャンルは種類ごとに固定リスト。keywords は貼り付けた文章から自動判定するときの手がかり。
@@ -259,6 +259,7 @@ export function createPlace({ url, name = '', type = 'shop', memo = '', now = Da
     address: '',
     memo,
     text: '', // スクショや投稿文から読み取った文章（検索に使う）
+    photo: '', // 一覧に出す小さな写真（data URL）
     status: 'want',
     pinned: false,
     eventDate: '',

@@ -4,6 +4,8 @@ import http from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const photoBytes = [...readFileSync(new URL('../icon-512.png', import.meta.url))];
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const root = new URL('..', import.meta.url).pathname;
@@ -63,8 +65,8 @@ for (const [name, viewport] of Object.entries(sizes)) {
   assert.match(await page.locator('#inbox').innerText(), /未整理 1件/);
   const fresh = await page.locator('.card').first().innerText();
   assert.match(fresh, /大阪府/, '地域が分からない共有は、標準の大阪府になる');
-  assert.doesNotMatch(fresh, /地域 未入力/);
-  assert.match(fresh, /ジャンル 未入力/);
+  assert.doesNotMatch(fresh, /地域未入力/);
+  assert.match(fresh, /ジャンル未入力/);
   await page.screenshot({ path: `${out}/${name}-2-shared.png` });
 
   // 4) 「今すぐ整理する」→ 名前・地域・ジャンルを選んで保存
@@ -107,14 +109,14 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.screenshot({ path: `${out}/${name}-4-list.png` });
 
   // 6b) スクショを共有メニューから共有（POST）→ 自動で文字を読み取って入れる
-  await page.evaluate(async base => {
+  await page.evaluate(async ({ base, bytes }) => {
     const m = await import(base + 'src/share.mjs');
     const form = new FormData();
     form.set('url', 'https://www.instagram.com/p/SHOT333/?igsh=q');
-    form.append('image', new File([new Uint8Array([137, 80, 78, 71])], 's.png', { type: 'image/png' }));
+    form.append('image', new File([new Uint8Array(bytes)], 's.png', { type: 'image/png' }));
     const res = await m.handleShareRequest(new Request(base + 'share-target', { method: 'POST', body: form }), caches, base);
     if (res.status !== 303) throw new Error('共有の受け取りに失敗');
-  }, base);
+  }, { base, bytes: photoBytes });
   await page.goto(`${base}?share=1`);
   await page.waitForFunction(() => /読み取りました/.test(document.getElementById('toast').innerText));
   assert.equal(new URL(page.url()).search, '');
@@ -122,6 +124,11 @@ for (const [name, viewport] of Object.entries(sizes)) {
   const shot = page.locator('.card', { hasText: '麺屋むさし' });
   assert.match(await shot.innerText(), /東京都 渋谷区/);
   assert.match(await shot.innerText(), /ラーメン/);
+  // 共有したスクショから、一覧に出す小さな写真ができる
+  assert.match(await shot.locator('img.thumb').getAttribute('src'), /^data:image\/jpeg;base64,/);
+  // 絵文字（アイコン）は使わない
+  const bodyText = await page.locator('body').innerText();
+  assert.doesNotMatch(bodyText, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, '画面に絵文字が残っている');
   await page.screenshot({ path: `${out}/${name}-5-ocr-shared.png` });
   // もう一度開いても二重にならない
   await page.goto(`${base}?share=1`);
@@ -130,8 +137,12 @@ for (const [name, viewport] of Object.entries(sizes)) {
 
   // 6c) 詳細画面で、スクショを選んで読み取る。読み取った文章は保存され、検索できる
   await page.locator('.card', { hasText: '古民家カフェ' }).locator('.card-main').click();
+  // 写真を選ぶ → 保存 → 一覧に写真が出る
+  await page.setInputFiles('#sheet input[type=file][accept="image/*"] >> nth=0', new URL('../icon-192.png', import.meta.url).pathname);
+  await page.waitForFunction(() => !document.querySelector('#sheet .photo-prev').hidden);
+  await page.screenshot({ path: `${out}/${name}-3b-sheet-photo.png` });
   await page.locator('#sheet summary').click();
-  await page.setInputFiles('#sheet input[type=file]', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) });
+  await page.setInputFiles('#sheet input[type=file] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) });
   await page.waitForFunction(() => document.querySelector('#sheet .detect textarea').value.includes('道玄坂'));
   assert.equal(await page.locator('#sheet input[placeholder^="分かれば"]').inputValue(), '東京都渋谷区道玄坂1-2-3');
   await page.locator('#sheet .primary').click();
