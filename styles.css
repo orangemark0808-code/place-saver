@@ -94,6 +94,7 @@ main { padding: 0 20px 24px; }
 .sheet-foot .primary { margin-left: auto; min-width: 150px; }
 .field { display: grid; gap: 8px; }
 .label { font: 400 .76rem var(--font-mono); color: var(--muted); }
+.label.head { font: 700 1.02rem var(--font-sans); color: var(--heading); }
 .sub { color: var(--muted); font-size: .84rem; margin: 0; }
 .row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

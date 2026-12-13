@@ -673,7 +673,7 @@ async function shareAction(fn) {
 // 閲覧専用リンク（ログインなしで、見るだけ）の操作欄。
 function viewSection() {
   const token = store.group?.viewToken;
-  const label = el('span', { class: 'label' }, '閲覧専用リンク（友達はログイン不要）');
+  const label = el('span', { class: 'label head' }, '閲覧専用リンク（友達はログイン不要）');
   if (!token) {
     return el('div', { class: 'field' }, label,
       el('p', { class: 'sub' }, '友達が、ログインなしで、見るだけのリンクを作ります。編集はできません。ピン留めは見えません。'),
@@ -734,7 +734,7 @@ function openShare(opts = {}) {
       el('div', { class: 'field' }, el('span', { class: 'label' }, '共有リスト'),
         el('strong', {}, g?.name || '…'),
         el('span', { class: 'sub' }, g ? `${g.members.length}人：${names}` : '読み込んでいます…')),
-      el('div', { class: 'field' }, el('span', { class: 'label' }, '友達を招待する'),
+      el('div', { class: 'field' }, el('span', { class: 'label head' }, '友達を招待する'),
         el('p', { class: 'sub' }, 'このリンクを友達に送ってください。開いてログインすると、参加できます。'),
         el('input', { type: 'text', readOnly: true, value: link, onFocus: e => e.target.select() }),
         el('div', { class: 'row2' },
