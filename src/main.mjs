@@ -74,13 +74,13 @@ function persist(place) {
 function renderTabs() {
   const nav = $('typeTabs');
   const total = places.length;
-  const tabs = [{ id: '', label: 'すべて', icon: '' }, ...TYPES];
+  const tabs = [{ id: '', label: 'すべて' }, ...TYPES];
   nav.replaceChildren(...tabs.map(t => {
     const n = t.id ? places.filter(p => p.type === t.id).length : total;
     return el('button', {
       type: 'button', class: 'tab', 'aria-pressed': String(filters.type === t.id),
       onClick: () => { filters.type = t.id; filters.genre = ''; render(); },
-    }, t.label, el('span', { class: 'n' }, n));
+    }, t.short || t.label, el('span', { class: 'n' }, n));
   }));
 }
 
@@ -115,29 +115,18 @@ function card(place) {
   const map = mapsUrl(place);
   const area = [place.pref, normalizeCity(place.city)].filter(Boolean).join(' ');
   const ev = eventState(place);
-  const thumb = place.photo
-    ? el('img', { class: 'thumb', src: place.photo, alt: '', loading: 'lazy' })
-    : el('span', { class: 'thumb ph', 'aria-hidden': 'true' }, t.mark);
+  const sub = [area || '地域未入力', place.status === 'went' ? '行った' : '行きたい', ev === 'past' ? '終了' : '', place.type === 'event' ? place.eventDate : ''].filter(Boolean);
   return el('li', { class: 'card' + (place.status === 'went' ? ' went' : '') + (place.pinned ? ' pinned' : '') },
-    el('button', { type: 'button', class: 'card-main', onClick: () => openSheet(place.id) },
-      thumb,
-      el('span', { class: 'card-body' },
+    el('button', { type: 'button', class: 'card-main hero', onClick: () => openSheet(place.id) },
+      place.photo
+        ? el('img', { class: 'thumb', src: place.photo, alt: '', loading: 'lazy' })
+        : el('span', { class: 'ph ' + place.type, 'aria-hidden': 'true' }, t.mark),
+      el('span', { class: 'shade' }),
+      el('span', { class: 'tag' + (place.genre ? '' : ' todo') }, place.genre || 'ジャンル未入力'),
+      el('span', { class: 'hero-text' },
         el('span', { class: 'card-title' }, displayName(place)),
-        el('span', { class: 'card-meta' },
-          el('span', {}, [area, place.genre].filter(Boolean).join(' · ') || null),
-          !place.pref && el('span', { class: 'todo' }, '地域未入力'),
-          !place.genre && el('span', { class: 'todo' }, 'ジャンル未入力'),
-          place.status === 'went' && el('span', { class: 'done' }, '行った'),
-          ev === 'past' && el('span', { class: 'done' }, '終了'),
-          place.type === 'event' && place.eventDate && el('span', {}, place.eventDate),
-        ),
-        place.memo && el('span', { class: 'card-memo' }, place.memo),
-        store.kind === 'cloud' && place.addedByName && el('span', { class: 'card-by' }, `${place.addedByName}さんが追加`),
+        el('span', { class: 'card-meta' }, sub.map(x => el('span', {}, x))),
       ),
-    ),
-    el('span', { class: 'card-actions' },
-      map && el('a', { class: 'act', href: map, target: '_blank', rel: 'noopener' }, '地図'),
-      place.url && el('a', { class: 'act', href: place.url, target: '_blank', rel: 'noopener' }, sourceLabel(place.url)),
     ),
     el('button', {
       type: 'button', class: 'pin', 'aria-pressed': String(Boolean(place.pinned)),
@@ -147,6 +136,14 @@ function card(place) {
         if (original) { persist(withPinned(original, pinUid(), !place.pinned)); render(); }
       },
     }, place.pinned ? 'ピン済' : 'ピン'),
+    (place.memo || (store.kind === 'cloud' && place.addedByName) || map || place.url) && el('div', { class: 'below' },
+      place.memo && el('span', { class: 'card-memo' }, place.memo),
+      store.kind === 'cloud' && place.addedByName && el('span', { class: 'card-by' }, `${place.addedByName}さんが追加`),
+      el('span', { class: 'card-actions' },
+        map && el('a', { class: 'act', href: map, target: '_blank', rel: 'noopener' }, '地図'),
+        place.url && el('a', { class: 'act', href: place.url, target: '_blank', rel: 'noopener' }, sourceLabel(place.url)),
+      ),
+    ),
   );
 }
 

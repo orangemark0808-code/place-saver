@@ -2,10 +2,10 @@
 // ブラウザでもNodeのテストでも同じものが動く。
 
 export const TYPES = [
-  { id: 'shop', label: 'お店', mark: '店' },
-  { id: 'spot', label: '観光・スポット', mark: '観' },
-  { id: 'stay', label: '宿', mark: '宿' },
-  { id: 'event', label: 'イベント', mark: '催' },
+  { id: 'shop', label: 'お店', short: 'お店', mark: '店' },
+  { id: 'spot', label: '観光・スポット', short: '観光', mark: '観' },
+  { id: 'stay', label: '宿', short: '宿', mark: '宿' },
+  { id: 'event', label: 'イベント', short: 'イベント', mark: '催' },
 ];
 
 // ジャンルは種類ごとに固定リスト。keywords は貼り付けた文章から自動判定するときの手がかり。
