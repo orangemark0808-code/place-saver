@@ -28,6 +28,8 @@ h1, h2, h3 { color: var(--heading); }
 .top .primary { min-height: 40px; padding: 8px 20px; font-size: .9rem; }
 .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 8px 14px; min-height: 44px; text-decoration: none; color: var(--text); font-weight: 600; }
 .btn:hover { border-color: var(--accent); color: var(--accent-strong); }
+.btn.strong { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+.btn.strong:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
 .btn.danger { color: var(--danger); border-color: #e6b8c0; }
 .link { background: none; border: 0; color: var(--muted); font: 400 .78rem var(--font-mono); text-decoration: underline; text-underline-offset: 3px; padding: 8px 10px; min-height: 44px; }
 
@@ -119,3 +121,5 @@ button[disabled] { opacity: .5; }
 .toast button { background: var(--accent-strong); color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; min-height: 40px; font-weight: 700; flex: 0 0 auto; }
 
 @media (min-width: 700px) { .sheet { margin: auto; border-radius: 16px; } }
+
+.paste-info { display: grid; gap: 8px; }

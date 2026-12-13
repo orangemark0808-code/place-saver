@@ -171,6 +171,18 @@ for (const [name, viewport] of Object.entries(sizes)) {
   assert.ok(await page.locator('.card').count() >= 2, '読み取った文章でも検索できる');
   await page.fill('#q', '');
 
+  // 6c-2) コピーした投稿文を、ボタン1つで貼り付けて自動入力する
+  await page.evaluate(() => { navigator.clipboard.readText = async () => '大阪府大阪市北区の絶景カフェ「テスト珈琲」\nhttps://www.instagram.com/p/PASTE1/'; });
+  await page.click('#addBtn');
+  await page.locator('#sheet .btn.strong').click();
+  await page.waitForFunction(() => document.querySelector('#sheet .detect textarea').value.includes('テスト珈琲'));
+  assert.match(await page.locator('#sheet input[type=url]').inputValue(), /PASTE1/);
+  assert.equal(await page.locator('#sheet select').inputValue(), '大阪府');
+  assert.match(await page.locator('#sheet input[list="cityList"]').inputValue(), /大阪市/, '地域が入る');
+  assert.ok(await page.locator('#sheet .paste-info .btn').isVisible(), 'カバー画像を選ぶボタンが出る');
+  await page.screenshot({ path: `${out}/${name}-3e-paste-detect.png` });
+  await page.locator('#sheet .sheet-head .btn').click();
+
   // 6d) ピン留め：先頭に上がり、ピンだけの表示もできる
   const last = page.locator('.card').last();
   const lastTitle = await last.locator('.card-title').innerText();
