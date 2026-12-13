@@ -55,7 +55,7 @@ function toast(message, action, { sticky = false } = {}) {
   if (action) t.append(el('button', { type: 'button', onClick: () => { t.hidden = true; action.run(); } }, action.label));
   t.hidden = false;
   clearTimeout(toastTimer);
-  if (!sticky) toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3500);
+  if (!sticky) toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : message.startsWith('保存しました') ? 2200 : 3500);
 }
 
 function reload() { places = store.load(); }
@@ -317,7 +317,7 @@ function openSheet(id) {
     store.setSetting('lastType', draft.type);
     dlg.close();
     render();
-    toast('保存しました。');
+    toast('保存しました');
   };
   const del = () => {
     if (!confirm('この場所を削除しますか？')) return;
@@ -431,7 +431,7 @@ async function handleShared(shared) {
   render();
   if (shared.files.length) { await readScreenshots(place, shared.files, shared.dropped); return; }
   if (duplicate) toast('この投稿はもう保存されています。', { label: '開く', run: () => openSheet(place.id) });
-  else toast(created ? '保存しました（未整理）。' : '追加しました。', { label: '今すぐ整理する', run: () => openSheet(place.id) });
+  else toast(created ? '保存しました（未整理）' : '追加しました');
 }
 
 async function takeShare() {

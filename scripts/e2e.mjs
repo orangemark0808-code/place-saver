@@ -69,8 +69,8 @@ for (const [name, viewport] of Object.entries(sizes)) {
   assert.match(fresh, /ジャンル未入力/);
   await page.screenshot({ path: `${out}/${name}-2-shared.png` });
 
-  // 4) 「今すぐ整理する」→ 名前・地域・ジャンルを選んで保存
-  await page.locator('.toast button').click();
+  // 4) カードをタップ → 名前・地域・ジャンルを選んで保存
+  await page.locator('.card').first().locator('.card-main').click();
   await page.waitForSelector('#sheet[open]');
   await page.fill('#sheet input[placeholder="店名・場所の名前"]', '古民家カフェ ひだまり');
   await page.locator('#sheet .chip', { hasText: '観光・スポット' }).click();
